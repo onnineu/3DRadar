@@ -299,7 +299,7 @@ export class Engine {
     const el = this.gl;
     const pts = new Map<number, { x: number; y: number }>(), v = this.view;
     let moved = 0, downAt = 0, heldAt = 0, from = { x: 0, y: 0 }, mode: "pan" | "orbit" | "lens" = "pan", dragging = false, stopped = false;
-    let two: { kind: "" | "tilt" | "pinch"; d: number; w: number; x: number; y: number; from: [number, number] } | null = null;
+    let two: { kind: "" | "tilt" | "pinch"; twist: number; turning: boolean; d: number; w: number; x: number; y: number; from: [number, number] } | null = null;
     let tap = { t: -1e9, x: 0, y: 0 }, touchAt = -1e9;
     const on = <K extends keyof HTMLElementEventMap>(t: EventTarget, k: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(k, f as EventListener, o);
@@ -324,7 +324,7 @@ export class Engine {
         v.grab(e.offsetX, e.offsetY, mode === "pan" ? "drag" : "turn");
       } else if (pts.size === 2) {
         const p = pair();
-        two = { kind: "", ...p, from: [p.ya, p.yb] };
+        two = { kind: "", twist: 0, turning: false, ...p, from: [p.ya, p.yb] };
         v.grab(p.x, p.y, "turn");
       }
     });
@@ -353,11 +353,18 @@ export class Engine {
           // Both fingers going up or down together tilt the view; anything else moves, zooms and turns it.
           const a = q.ya - two.from[0], b = q.yb - two.from[1], grown = Math.abs(q.d - two.d), turned = Math.abs(wrapPi(q.w - two.w)) * q.d;
           if (a * b > 0 && Math.min(Math.abs(a), Math.abs(b)) > 9 && grown < 14 && turned < 26) two.kind = "tilt";
-          else if (grown > 9 || turned > 26 || Math.abs(q.x - two.x) > 14) { two.kind = "pinch"; if (!get().following) v.grab(q.x, q.y); }
+          else if (grown > 9 || turned > 26 || Math.abs(q.x - two.x) > 14) { two.kind = "pinch"; if (!get().following) v.grab(q.x, q.y, "pinch"); }
           else return;
         } else if (two.kind === "tilt") v.orbit(0, -(q.y - two.y) * 0.005);
         else {
-          v.pinch(two.d / q.d, wrapPi(q.w - two.w));
+          // Fingers always twist a little while zooming. The view turns only when they clearly mean it.
+          let turn = wrapPi(q.w - two.w);
+          two.twist += turn;
+          if (!two.turning) {
+            turn = 0;
+            if (Math.abs(two.twist) > 0.3) two.turning = true;
+          }
+          v.pinch(two.d / q.d, turn);
           if (!get().following) v.dragTo(q.x, q.y, e.timeStamp);
         }
         Object.assign(two, { d: q.d, w: q.w, x: q.x, y: q.y });
@@ -367,6 +374,7 @@ export class Engine {
       if (!pts.delete(e.pointerId)) return;
       if (pts.size === 1) {
         // One finger is still down: it carries on alone.
+        if (two?.turning) v.straighten();
         const [p] = pts.values();
         two = null; mode = get().following ? "orbit" : "pan";
         v.grab(p.x, p.y, mode === "pan" ? "drag" : "turn");

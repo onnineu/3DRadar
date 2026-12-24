@@ -203,7 +203,7 @@ export function SettingsPanel() {
       <Toggle label="Aircraft labels when zoomed in" on={s.labels} onChange={(v) => setSetting("labels", v)} />
       <Toggle label="Cluster counts when zoomed out" on={s.clusters} onChange={(v) => setSetting("clusters", v)} />
       <Toggle label="Turn slowly until first touched" on={s.autoRotate} onChange={(v) => setSetting("autoRotate", v)} />
-      <p className="fine">Rendering at {fps} frames per second. Drag to turn the globe; let go while moving and it spins on. Scroll or pinch to zoom, double-click to go closer. Tilt and turn by dragging with the right button, or with two fingers. Press / to search, H for the global view.</p>
+      <p className="fine">Rendering at {fps} frames per second. Drag to turn the globe; after a quick drag it glides on for a moment. Scroll or pinch to zoom, double-click to go closer. Tilt and turn by dragging with the right button, or with two fingers. Press / to search, H for the global view.</p>
       <h3>Data</h3>
       <p className="fine">Positions: {RECORDING ? "adsb.lol (ODbL 1.0)" : "OpenSky Network, adsb.lol (ODbL 1.0, recordings included), airplanes.live, adsb.fi"}. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble{RECORDING ? "" : "; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020"}; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, contains modified EUMETSAT data. Weather: aviationweather.gov{RECORDING ? "" : ", RainViewer"}. Not for navigation.</p>
     </Drawer>

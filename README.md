@@ -81,7 +81,7 @@ The current state of each network, and any limit reached, is shown when you clic
 
 | | |
 |---|---|
-| Turn the globe | Drag: the place you take hold of stays under the cursor. Let go while moving and it spins on; click to stop it. Arrow keys work too |
+| Turn the globe | Drag: the place you take hold of stays under the cursor and north stays up. Let go of a quick drag and it glides on for a moment; click to stop it. Arrow keys work too |
 | Zoom | Scroll, pinch or double-click towards a place. On touch also: tap twice and drag |
 | Tilt and turn | Right-drag, middle-drag or Shift-drag, around the place under the cursor. On touch: two fingers up or down, or twist |
 | Select | Click an aircraft, an airport or a route |

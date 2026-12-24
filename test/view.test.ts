@@ -27,15 +27,38 @@ test("the place taken hold of stays under the cursor", () => {
           for (const flat of [false, true]) {
             const v = make(24, lat, dist, bearing, dist > 1 ? 0 : tilt, flat), x0 = W * 0.52, y0 = H * 0.55;
             const at = v.unproject(x0, y0)!;
+            let x = x0, y = y0;
             v.grab(x0, y0);
             for (let i = 1; i <= 30; i++) {
-              const x = x0 + i * 3, y = y0 + Math.sin(i / 6) * 40;
+              x = x0 + i * 3; y = y0 + Math.sin(i / 6) * 40;
               v.dragTo(x, y);
               v.step(DT);
-              worst = Math.max(worst, off(v, at, x, y));
+              assert.ok(off(v, at, x, y) < 14, `${off(v, at, x, y)} px behind the hand at ${lat}, ${dist}`);
             }
+            for (let i = 0; i < 20; i++) v.step(DT); // a still hand is caught up with
+            const left = off(v, at, x, y);
+            // Exactly, close up. From far away it may slip a little where the globe curves off.
+            assert.ok(left < (dist > 0.5 && !flat ? 3 : 0.6), `off by ${left} px at ${lat}, ${dist}, ${bearing}, ${tilt}, ${flat}`);
+            worst = Math.max(worst, left);
           }
-  assert.ok(worst < 0.6, `off by ${worst} px`);
+  assert.ok(worst > 0);
+});
+
+test("wherever it is taken hold of, the globe never whirls around or leans", () => {
+  for (const lat of [-60, 0, 32, 45, 62, 80])
+    for (const dist of [2.52, 1.4, 0.95])
+      for (const [x0, y0, x1, y1] of [[640, 400, 1000, 420], [640, 190, 900, 190], [640, 260, 860, 420], [900, 400, 1200, 380], [640, 200, 660, 560], [420, 600, 800, 240]]) {
+        const v = make(0, lat, dist), pixel = (2 * Math.tan(17 * DEG) * dist) / H, n = 40, step = Math.hypot(x1 - x0, y1 - y0) / n;
+        v.grab(x0, y0);
+        for (let i = 1; i <= n; i++) {
+          const lon = v.lon, la = v.lat;
+          v.dragTo(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n);
+          v.step(DT);
+          const pace = Math.hypot(wrapPi(v.lon - lon), v.lat - la) / (pixel * step);
+          assert.ok(pace < 3, `${pace.toFixed(1)} times the hand at ${lat}, ${dist} from ${x0},${y0}`);
+          assert.equal(v.bearing, 0);
+        }
+      }
 });
 
 test("north stays where it was while the globe is dragged about", () => {
@@ -59,7 +82,7 @@ test("a push keeps the globe spinning the same way, and a touch stops it", async
   assert.ok(first < 0, "a push to the right turns the globe west to east under the camera");
   let turned = 0, prev = v.lon, step = Infinity;
   for (let i = 0; i < 600; i++) { v.step(DT); const d = Math.abs(wrapPi(v.lon - prev)); assert.ok(d <= step + 1e-9, "it only ever slows down"); step = d; turned += d; prev = v.lon; }
-  assert.ok(turned > 0.2, `turned ${turned}`);
+  assert.ok(turned > 0.1 && turned < 1.2, `turned ${turned}`);
   assert.ok(step < 1e-4, "it comes to rest");
   assert.ok(!v.spinning);
 
@@ -107,29 +130,37 @@ test("turning and tilting go around the place pointed at", () => {
 
 test("two fingers keep their place while they spread and twist", () => {
   const v = make(25, 60, 0.4), at = v.unproject(600, 420)!;
-  v.grab(600, 420);
-  for (let i = 1; i <= 40; i++) { v.pinch(0.97, 0.01); v.dragTo(600 + i, 420 - i); v.step(DT); assert.ok(off(v, at, 600 + i, 420 - i) < 1.5); }
+  v.grab(600, 420, "pinch");
+  for (let i = 1; i <= 40; i++) { v.pinch(0.97, 0.01); v.dragTo(600 + i, 420 - i); v.step(DT); assert.ok(off(v, at, 600 + i, 420 - i) < 4, `${off(v, at, 600 + i, 420 - i)} px`); }
+  for (let i = 0; i < 20; i++) v.step(DT);
+  assert.ok(off(v, at, 640, 380) < 1.5);
   assert.ok(Math.abs(v.bearing - 0.4) < 1e-3);
 });
 
-test("the globe can be pulled over a pole without a jump", () => {
-  const v = make(20, 70, 2.52), dir = (x: View) => [Math.cos(x.lat) * Math.cos(x.lon), Math.cos(x.lat) * Math.sin(x.lon), Math.sin(x.lat)];
-  let top = -9, jump = 0, was = dir(v);
+test("a heading left slightly off is straightened, a clear one is kept", () => {
+  for (const [turn, end] of [[0.12, 0], [-0.12, 0], [0.8, 0.8]]) {
+    const v = make(25, 60, 0.4);
+    v.pinch(1, turn);
+    v.straighten();
+    for (let i = 0; i < 120; i++) v.step(DT);
+    assert.ok(Math.abs(v.bearing - end) < 1e-3, `ended at ${v.bearing}`);
+  }
+});
+
+test("pulling towards a pole stops there gently, with north still up", () => {
+  const v = make(20, 70, 2.52);
+  let step = 0, was = v.lat;
   for (let k = 0; k < 4; k++) {
     v.grab(640, 300);
-    for (let i = 1; i <= 50; i++) {
-      v.dragTo(640, 300 + i * 4);
-      v.step(DT);
-      const now = dir(v);
-      jump = Math.max(jump, Math.hypot(now[0] - was[0], now[1] - was[1], now[2] - was[2]));
-      was = now;
-      top = Math.max(top, v.lat / DEG);
-    }
+    for (let i = 1; i <= 50; i++) { v.dragTo(640, 300 + i * 4); v.step(DT); step = Math.max(step, Math.abs(v.lat - was)); was = v.lat; }
     v.release(); Object.assign(v, { vx: 0, vy: 0 });
   }
-  assert.ok(top > 85, `highest latitude ${top}`);
-  assert.ok(jump < 0.06, `jumped ${jump}`);
-  assert.ok(v.lat / DEG < 80, "and down on the other side");
+  assert.ok(v.lat / DEG > 85 && v.lat / DEG < 90, `latitude ${v.lat / DEG}`);
+  assert.ok(step < 0.03, `jumped ${step}`);
+  assert.equal(v.bearing, 0);
+  v.grab(640, 500);
+  for (let i = 1; i <= 50; i++) { v.dragTo(640, 500 - i * 5); v.step(DT); }
+  assert.ok(v.lat / DEG < 75, "and comes back again");
 });
 
 test("wild input never breaks the view", () => {
@@ -139,7 +170,7 @@ test("wild input never breaks the view", () => {
     const v = make(0, 10, 2, 0, 0, flat);
     for (let i = 0; i < 20000; i++) {
       const r = rnd(), x = rnd() * W, y = rnd() * H;
-      if (r < 0.05) v.grab(x, y, rnd() < 0.7 ? "drag" : "turn");
+      if (r < 0.05) v.grab(x, y, r < 0.03 ? "drag" : r < 0.04 ? "pinch" : "turn");
       else if (r < 0.5) v.dragTo(x, y);
       else if (r < 0.55) v.release();
       else if (r < 0.65) v.zoom(0.5 + rnd(), rnd() < 0.2 ? undefined : x, y);
