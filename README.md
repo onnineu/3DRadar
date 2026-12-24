@@ -38,8 +38,8 @@ npx wrangler deploy
 It differs from running the server yourself:
 
 - **One network.** Only adsb.lol answers requests from Cloudflare. adsb.fi refuses them and OpenSky does not reply.
-- **It needs a key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. A free key from https://www.adsb.lol/mmb has its own quota. The app asks for one while no key works, checks it with adsb.lol and keeps it on the server. Keys made without an account expire after 30 days; the app then asks again.
-- **Slower updates.** With 500 requests a day the world refreshes about every 40 to 80 seconds while someone watches.
+- **It needs a key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. Ask for a free key at https://www.adsb.lol/request. The anonymous keys from its portal are refused through Cloudflare. The app asks for a key while none works, checks it with adsb.lol and keeps it on the server.
+- **Slower updates.** With 500 requests a day the world refreshes about every 60 to 80 seconds while someone watches.
 - **Recording** runs while someone watches, then every 15 minutes for a day after the last visit.
 - **Map pictures** load straight from their publishers instead of through a cache.
 
@@ -100,7 +100,7 @@ routes, registry ──┘      └─ recorder ── ten-minute chunks ──�
 | Data | Source | Terms |
 |---|---|---|
 | Positions | [OpenSky Network](https://opensky-network.org) | Research and non-commercial use |
-| Positions | [adsb.lol](https://adsb.lol) | ODbL 1.0 |
+| Positions | [adsb.lol](https://adsb.lol) | ODbL 1.0, which also covers recordings made from them |
 | Positions | [airplanes.live](https://airplanes.live) | Non-commercial use |
 | Positions | [adsb.fi](https://adsb.fi) | Personal, non-commercial use, with attribution |
 | Routes, airlines | [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) | See repository |

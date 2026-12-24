@@ -25,6 +25,7 @@ test("the app asks for an adsb.lol key only while none works, and uses a new one
   s.keyless!.useKey("good");
   await s.glance();
   assert.ok(!asks());
+  assert.match(s.status([0, 0, 0, 0])[0].detail, /about 499 of 500/, "counts along when the quota is not reported");
   assert.deepEqual(sent, ["expired", "good"]);
   config.askForKey = false;
 });

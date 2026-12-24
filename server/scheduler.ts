@@ -34,7 +34,7 @@ abstract class Network {
   protected limited = false;
   private rejected = false;
   /** Requests left in the current quota window, as the network reports them. */
-  protected quota: { left: number; total: number; resetAt: number } | null = null;
+  protected quota: { left: number; total: number; resetAt: number; assumed?: boolean } | null = null;
   private failures = 0;
   private resumeAt = 0;
   protected spacing = config.requestSpacingMs;
@@ -100,6 +100,11 @@ abstract class Network {
   private meter(h: Headers) {
     const left = Number(h.get("x-ratelimit-remaining") ?? NaN), reset = Number(h.get("x-ratelimit-reset") ?? NaN), total = parseInt(h.get("x-ratelimit-limit") ?? "", 10);
     if (Number.isFinite(left) && reset > 60) this.quota = { left, total: total || left, resetAt: Date.now() + reset * 1000 };
+    else if (this.headers["x-api-key"]) {
+      // adsb.lol does not report the quota of a key. A free one has 500 requests per UTC day, so count along.
+      if (!this.quota || Date.now() > this.quota.resetAt) this.quota = { left: 500, total: 500, resetAt: (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000, assumed: true };
+      this.quota.left = Math.max(0, this.quota.left - 1);
+    }
   }
 
   status(aircraft: number): SourceStatus {
@@ -132,11 +137,12 @@ class WorldNetwork extends Network {
     if (!this.quota) return idle ? 300_000 : 60_000;
     if (now > this.quota.resetAt) this.quota = { left: this.quota.total, total: this.quota.total, resetAt: now + 86_400_000 };
     const even = (this.quota.resetAt - now) / Math.max(1, this.quota.left - 5);
-    return Math.max(20_000, Math.min(idle ? 900_000 : 300_000, even * (idle ? 3 : 0.45)));
+    // Earlier requests of the day may be unknown here, so never hurry on a guess.
+    return Math.max(this.quota.assumed ? 60_000 : 20_000, Math.min(idle ? 900_000 : 300_000, even * (idle ? 3 : 0.45)));
   }
 
   protected describe() {
-    return `Whole world every ${Math.round(this.period / 1000)} s${this.quota ? `, ${this.quota.left} of ${this.quota.total} requests left today` : ""}`;
+    return `Whole world every ${Math.round(this.period / 1000)} s${this.quota ? `, ${this.quota.assumed ? "about " : ""}${this.quota.left} of ${this.quota.total} requests left today` : ""}`;
   }
 }
 

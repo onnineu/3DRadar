@@ -55,8 +55,8 @@ function KeyForm() {
     <form className="key-form" onSubmit={send}>
       <h3>Live aircraft need a free adsb.lol key</h3>
       <ol>
-        <li>Open <a href="https://www.adsb.lol/mmb" target="_blank" rel="noreferrer">adsb.lol/mmb</a>, choose <i>anonymous</i> and press <i>start solving</i>. It can take a few minutes.</li>
-        <li>Paste the key here. The server keeps it and shows it to nobody. It lasts 30 days.</li>
+        <li>Ask for one at <a href="https://www.adsb.lol/request" target="_blank" rel="noreferrer">adsb.lol/request</a>. An <i>anonymous</i> key does not work here: adsb.lol does not allow those through Cloudflare.</li>
+        <li>Paste the key here. The server keeps it and shows it to nobody.</li>
       </ol>
       <div><input value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-lol-" aria-label="adsb.lol key" autoComplete="off" autoCapitalize="off" spellCheck={false} /><button type="submit" disabled={busy || !key.trim()}>Save key</button></div>
       {note && <p role="status">{note}</p>}
@@ -181,7 +181,7 @@ export function SettingsPanel() {
       <Toggle label="Drift slowly when idle" on={s.autoRotate} onChange={(v) => setSetting("autoRotate", v)} />
       <p className="fine">Rendering at {fps} frames per second. Drag to rotate, scroll to zoom, right-drag to tilt. Press / to search, H for the global view.</p>
       <h3>Data</h3>
-      <p className="fine">Positions: OpenSky Network, adsb.lol (ODbL), airplanes.live, adsb.fi. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, EUMETSAT. Weather: aviationweather.gov, RainViewer. Not for navigation.</p>
+      <p className="fine">Positions: OpenSky Network, adsb.lol (ODbL 1.0, recordings included), airplanes.live, adsb.fi. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, EUMETSAT. Weather: aviationweather.gov, RainViewer. Not for navigation.</p>
     </Drawer>
   );
 }

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { gunzipSync } from "node:zlib";
 import { config } from "../server/config.ts";
-import { HttpError, request } from "../server/http.ts";
+import { UA } from "../server/http.ts";
 import { setReference } from "../server/reference.ts";
 import { Service, type Peer } from "../server/service.ts";
 import { sqlArchive } from "./archive-sql.ts";
@@ -81,14 +81,12 @@ export class Radar extends DurableObject<Env> {
     if (!/^[!-~]{8,1000}$/.test(key)) return say(400, "That does not look like an adsb.lol key. It starts with sk-lol-.");
     if (Date.now() - this.keyTriedAt < 3000) return say(429, "One moment, then try again.");
     this.keyTriedAt = Date.now();
-    try {
-      await (await request(`${config.adsblol}/v2/type/A388`, { headers: { "x-api-key": key } })).body?.cancel();
-    } catch (e) {
-      const status = e instanceof HttpError ? e.status : 0;
-      if (status === 401 || status === 403) return say(400, "adsb.lol does not accept that key.");
-      if (status !== 429) return say(502, "adsb.lol is not answering right now. Try again in a minute.");
-      // 429: a genuine key that has used up today's requests. Keep it; tomorrow it works.
-    }
+    const answer = await fetch(`${config.adsblol}/v2/type/A388`, { headers: { "user-agent": UA, "x-api-key": key }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+    const words = answer?.ok ? "" : ((await answer?.text().catch(() => "")) ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (answer?.ok) await answer.body?.cancel();
+    if (answer?.status === 401 || answer?.status === 403) return say(400, `adsb.lol does not accept that key. It answered: ${answer.status} ${words}`);
+    // 429 is a genuine key that has used up today's requests. Keep it; tomorrow it works.
+    if (!answer?.ok && answer?.status !== 429) return say(502, "adsb.lol is not answering right now. Try again in a minute.");
     await this.ctx.storage.put("adsblolKey", key);
     config.adsblolKey = key;
     network.useKey(key);
