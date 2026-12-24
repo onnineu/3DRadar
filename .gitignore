@@ -3,6 +3,7 @@ dist/
 dist-server/
 dist-cloud/
 .wrangler/
+.netlify/
 data/history/
 data/tile-cache/
 *.log

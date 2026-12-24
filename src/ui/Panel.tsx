@@ -4,6 +4,7 @@ import { CATEGORY_LABEL, FLAG_EMERGENCY, FLAG_GEO_ALT, FLAG_GROUND, FLAG_MLAT, S
 import type { Plane } from "../engine/aircraft.ts";
 import { CATEGORY_HEX } from "../engine/palette.ts";
 import { airlineOf, airportCode, flightNumber, loadRunways, ref, typeName, type Airport } from "../net/reference.ts";
+import { api } from "../net/api.ts";
 import { get, set, useApp } from "../state.ts";
 import { Field, Icon, IconButton, ago, altitude, climb, distance, duration, engine, fmt, speed, useTick, useWidth, utc } from "./bits.tsx";
 
@@ -27,8 +28,8 @@ function useDetail(icao: number, callsign: string) {
     const q = new URLSearchParams();
     const p = engine().planes.get(icao);
     if (get().playback.on && p) { q.set("lat", String(p.lat)); q.set("lon", String(p.lon)); q.set("callsign", p.callsign); }
-    const detail = () => fetch(`/api/aircraft/${hex}?${q}`, opt).then((r) => (r.ok ? r.json() : null)).then((d) => { if (get().selected === icao) set({ detail: d }); }, () => {});
-    const track = () => fetch(`/api/aircraft/${hex}/track`, opt).then((r) => (r.ok ? r.json() : null)).then((t) => { if (get().selected === icao) set({ track: t, trackPending: false }); }, () => { if (!stop.signal.aborted) set({ trackPending: false }); });
+    const detail = () => api(`/api/aircraft/${hex}?${q}`, opt).then((r) => (r.ok ? r.json() : null)).then((d) => { if (get().selected === icao) set({ detail: d }); }, () => {});
+    const track = () => api(`/api/aircraft/${hex}/track`, opt).then((r) => (r.ok ? r.json() : null)).then((t) => { if (get().selected === icao) set({ track: t, trackPending: false }); }, () => { if (!stop.signal.aborted) set({ trackPending: false }); });
     set({ trackPending: true });
     void detail();
     void track();
@@ -229,7 +230,7 @@ export function AirportPanel({ index }: { index: number }) {
   useEffect(() => {
     setWx(null);
     const stop = new AbortController();
-    fetch(`/api/weather/airport/${a.icao}`, { signal: stop.signal }).then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then(setWx, () => { if (!stop.signal.aborted) setWx("error"); });
+    api(`/api/weather/airport/${a.icao}`, { signal: stop.signal }).then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then(setWx, () => { if (!stop.signal.aborted) setWx("error"); });
     void loadRunways().then(() => ready((n) => n + 1));
     return () => stop.abort();
   }, [index]);

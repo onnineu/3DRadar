@@ -1,5 +1,6 @@
 import { decodeFrame, type HistoryIndex, type Identity, type Position } from "../../shared/protocol.ts";
 import { get, set, setPlayback } from "../state.ts";
+import { api } from "./api.ts";
 
 export interface Snapshot { time: number; positions: Map<number, Position>; identity: (icao: number) => Identity | undefined }
 interface Chunk { id: string; frames: Snapshot[] }
@@ -19,7 +20,7 @@ export class Player {
 
   async refresh(): Promise<HistoryIndex | null> {
     try {
-      const r = await fetch("/api/history");
+      const r = await api("/api/history");
       if (!r.ok) throw new Error(String(r.status));
       const index = (await r.json()) as HistoryIndex;
       const cur = this.times[this.at]?.t;
@@ -38,7 +39,7 @@ export class Player {
   private load(id: string): Promise<Chunk> {
     let p = this.chunks.get(id);
     if (!p) {
-      p = fetch(`/api/history/${id}`).then(async (r) => {
+      p = api(`/api/history/${id}`).then(async (r) => {
         if (!r.ok) throw new Error(`recording chunk: HTTP ${r.status}`);
         const buf = await r.arrayBuffer();
         const frames: Snapshot[] = [];

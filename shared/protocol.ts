@@ -182,8 +182,8 @@ export interface SourceStatus {
   aircraft: number;
   requests: number;
   errors: number;
-  /** This network waits for an API key that can be entered in the app. */
-  needsKey?: boolean;
+  /** This network waits for an API key that can be entered in the app: any kind, or one that has been requested. */
+  needsKey?: "any" | "requested";
 }
 export interface StatusMessage {
   type: "status";
@@ -197,6 +197,9 @@ export interface StatusMessage {
   sources: SourceStatus[];
   history: { from: number | null; to: number | null; snapshots: number };
 }
+
+/** The hosted version has used up its hours; no more messages follow. */
+export interface ClosedMessage { type: "closed"; hours: number; until: number }
 
 export interface ClientView { type: "view"; lat: number; lon: number; radiusNm: number; active: boolean }
 export interface ClientSelect { type: "select"; icao: number | null }

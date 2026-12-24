@@ -7,7 +7,7 @@ import { Store } from "../server/store.ts";
 
 test("the app asks for an adsb.lol key only while none works, and uses a new one at once", async (t) => {
   config.sources = ["adsblol"];
-  config.askForKey = true;
+  config.askForKey = "any";
   config.adsblolKey = "";
   const sent: (string | null)[] = [];
   let status = 401;
@@ -16,7 +16,7 @@ test("the app asks for an adsb.lol key only while none works, and uses a new one
     return status === 200 ? Response.json({ ac: [] }) : new Response("", { status });
   });
   const s = new Scheduler(new Store());
-  const asks = () => s.status([0, 0, 0, 0])[0].needsKey === true;
+  const asks = () => s.status([0, 0, 0, 0])[0].needsKey === "any";
   assert.ok(asks(), "no key yet");
   s.keyless!.useKey("expired");
   await s.glance();
@@ -27,5 +27,5 @@ test("the app asks for an adsb.lol key only while none works, and uses a new one
   assert.ok(!asks());
   assert.match(s.status([0, 0, 0, 0])[0].detail, /about 499 of 500/, "counts along when the quota is not reported");
   assert.deepEqual(sent, ["expired", "good"]);
-  config.askForKey = false;
+  config.askForKey = undefined;
 });

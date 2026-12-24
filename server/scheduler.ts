@@ -80,7 +80,8 @@ abstract class Network {
       this.limited = http?.status === 429;
       this.rejected = http?.status === 401 || http?.status === 403;
       if (this.limited) this.spacing = Math.min(8000, this.spacing * 1.5);
-      this.resumeAt = Date.now() + (http?.retryAfter ? Math.min(http.retryAfter, 3600) * 1000 : Math.min(300_000, 2000 * 2 ** Math.min(this.failures, 8)));
+      // A network that refuses this address is asked again only now and then.
+      this.resumeAt = Date.now() + (http?.status === 403 ? 3_600_000 : http?.retryAfter ? Math.min(http.retryAfter, 3600) * 1000 : Math.min(300_000, 2000 * 2 ** Math.min(this.failures, 8)));
     }
   }
 
@@ -259,7 +260,7 @@ export class Scheduler {
     const o = this.osState;
     const age = o.lastOk ? Date.now() - o.lastOk : Infinity;
     const every = this.opensky.authenticated ? "every 90 s" : "every 15 min (no account set)";
-    const list: SourceStatus[] = this.networks.map((n) => ({ ...n.status(bySource[n.source]), ...(n === this.keyless ? { needsKey: true } : {}) }));
+    const list: SourceStatus[] = this.networks.map((n) => ({ ...n.status(bySource[n.source]), ...(n === this.keyless ? { needsKey: config.askForKey } : {}) }));
     const off = (id: string, source: Source, detail: string) => { if (!list.some((s) => s.id === id)) list.push({ id, label: SOURCE_LABEL[source], state: "off", detail, lastOk: null, aircraft: 0, requests: 0, errors: 0 }); };
     list.push({
       id: "opensky", label: SOURCE_LABEL[Source.OpenSky], lastOk: o.lastOk, aircraft: bySource[Source.OpenSky], requests: o.requests, errors: o.errors,

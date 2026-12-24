@@ -6,9 +6,10 @@ import { Icon, IconButton, Toggle, ago, engine, fmt, useTick, utc } from "./bits
 
 /** Overall health of what is on screen, in plain words. */
 function useHealth(): { tone: "ok" | "warn" | "bad"; label: string; detail: string } {
-  const { link, status, playback } = useApp();
+  const { link, status, playback, closed } = useApp();
   useTick(1000);
   if (playback.on) return { tone: "warn", label: "Playback", detail: "Showing recorded positions, not live traffic" };
+  if (closed) return { tone: "bad", label: "Closed", detail: "This month's viewing hours are used up" };
   if (link.state === "connecting") return { tone: "warn", label: "Connecting", detail: "Opening the live feed" };
   if (link.state === "lost") return { tone: "bad", label: "Connection lost", detail: "Reconnecting. Positions on screen are ageing" };
   if (!status) return { tone: "warn", label: "Connecting", detail: "Waiting for the first update" };
@@ -39,7 +40,7 @@ export function Brand() {
 }
 
 /** Asks for the adsb.lol key the hosted version needs. */
-function KeyForm() {
+function KeyForm({ kind }: { kind: "any" | "requested" }) {
   const [key, setKey] = useState(""), [busy, setBusy] = useState(false), [note, setNote] = useState("");
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +56,9 @@ function KeyForm() {
     <form className="key-form" onSubmit={send}>
       <h3>Live aircraft need a free adsb.lol key</h3>
       <ol>
-        <li>Ask for one at <a href="https://www.adsb.lol/request" target="_blank" rel="noreferrer">adsb.lol/request</a>. An <i>anonymous</i> key does not work here: adsb.lol does not allow those through Cloudflare.</li>
+        {kind === "requested"
+          ? <li>Ask for one at <a href="https://www.adsb.lol/request" target="_blank" rel="noreferrer">adsb.lol/request</a>. An <i>anonymous</i> key does not work here: adsb.lol does not allow those through Cloudflare.</li>
+          : <li>Get one at <a href="https://www.adsb.lol/mmb" target="_blank" rel="noreferrer">adsb.lol/mmb</a>. An <i>anonymous</i> key needs no account and lasts 30 days.</li>}
         <li>Paste the key here. The server keeps it and shows it to nobody.</li>
       </ol>
       <div><input value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-lol-" aria-label="adsb.lol key" autoComplete="off" autoCapitalize="off" spellCheck={false} /><button type="submit" disabled={busy || !key.trim()}>Save key</button></div>
@@ -208,19 +211,20 @@ function Drawer({ title, children }: { title: string; children: React.ReactNode 
 
 /** Full-width message for states where the globe alone would be misleading. */
 export function Notice() {
-  const { status, link, playback, booted } = useApp();
+  const { status, link, playback, booted, closed } = useApp();
   useTick(1000);
   if (!booted || playback.on) return null;
+  if (closed) return <div className="notice bad" role="status"><b>Live viewing is closed until {new Date(closed.until).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}</b><span>This free site can be open for {closed.hours} hours in any 31 days, and they are used up. Aircraft still on screen are at their last known positions.</span></div>;
   if (link.state === "lost" && link.attempts > 2) return <div className="notice bad" role="status"><b>Lost contact with the server</b><span>Trying again automatically. Aircraft on screen are at their last known positions.</span></div>;
   if (!status || status.tracked) return null;
-  const active = status.sources.filter((s) => s.state !== "off");
+  const active = status.sources.filter((s) => s.state !== "off"), kind = active.find((s) => s.needsKey)?.needsKey;
   if (!active.some((s) => s.state === "down" || s.state === "limited")) return null;
   return (
     <div className="notice bad" role="status">
       <b>No live positions are arriving</b>
       <span>The globe stays empty rather than showing made-up traffic. Retrying automatically.</span>
       <ul>{active.map((s) => <li key={s.id}><i className={`dot ${s.state}`} />{s.label}: {s.detail}</li>)}</ul>
-      {active.some((s) => s.needsKey) && <KeyForm />}
+      {kind && <KeyForm kind={kind} />}
     </div>
   );
 }

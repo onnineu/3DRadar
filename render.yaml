@@ -1,0 +1,30 @@
+# Runs the server on Render's free plan: https://render.com/deploy?repo=https://github.com/onnineu/3DRadar
+services:
+  - type: web
+    name: flight-radar-3d
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    envVars:
+      # Asked for when the service is created. An anonymous key from https://www.adsb.lol/mmb lasts 30 days.
+      - key: ADSBLOL_API_KEY
+        sync: false
+      - key: SOURCES
+        value: adsblol,adsbfi
+      - key: OFF_REASON
+        value: Not used by the hosted version
+      # Small machine: go easy on requests, memory and disk, and let browsers load map pictures themselves.
+      - key: REQUEST_SPACING_MS
+        value: "3000"
+      - key: TRAIL_POINTS
+        value: "100"
+      - key: HISTORY_MAX_MB
+        value: "100"
+      - key: VITE_DIRECT_IMAGES
+        value: "1"
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384

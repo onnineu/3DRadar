@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Metar, Sigmet } from "../../shared/protocol.ts";
 import { Engine } from "../engine/engine.ts";
 import { loadReference } from "../net/reference.ts";
+import { api } from "../net/api.ts";
 import { set, setInfo, useApp } from "../state.ts";
 import { Brand, LayersPanel, Notice, SettingsPanel, Stats, ViewControls } from "./Hud.tsx";
 import { AircraftPanel, AirportPanel } from "./Panel.tsx";
@@ -74,7 +75,7 @@ function useWeather(up: boolean) {
   useEffect(() => {
     if (!up || !weather) return;
     const load = async () => {
-      const grab = async <T,>(u: string) => { const r = await fetch(u); if (!r.ok) throw new Error(String(r.status)); return (await r.json()) as T; };
+      const grab = async <T,>(u: string) => { const r = await api(u); if (!r.ok) throw new Error(String(r.status)); return (await r.json()) as T; };
       const [m, s] = await Promise.allSettled([grab<{ at: number; metars: Metar[] }>("/api/weather/metars"), grab<{ at: number; sigmets: Sigmet[] }>("/api/weather/sigmets")]);
       const metars = m.status === "fulfilled" ? m.value.metars : [], sigmets = s.status === "fulfilled" ? s.value.sigmets : [];
       app.engine?.setWeather(metars, sigmets);
@@ -86,7 +87,7 @@ function useWeather(up: boolean) {
   }, [up, weather]);
   useEffect(() => {
     if (!up || !radar) return;
-    const load = () => fetch("/api/weather/radar").then((r) => (r.ok ? r.json() : Promise.reject())).then((r: { time: number; frame: string } | null) => { app.engine?.setRadar(r?.frame ?? ""); setInfo({ radar: r ? `RainViewer, ${ago(Date.now() - r.time)}` : "No radar frame published" }); }, () => setInfo({ radar: "Radar service unreachable" }));
+    const load = () => api("/api/weather/radar").then((r) => (r.ok ? r.json() : Promise.reject())).then((r: { time: number; frame: string } | null) => { app.engine?.setRadar(r?.frame ?? ""); setInfo({ radar: r ? `RainViewer, ${ago(Date.now() - r.time)}` : "No radar frame published" }); }, () => setInfo({ radar: "Radar service unreachable" }));
     void load();
     const id = setInterval(load, 5 * 60_000);
     return () => clearInterval(id);

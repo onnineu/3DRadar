@@ -1,16 +1,15 @@
-import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import compression from "compression";
-import express, { type NextFunction, type Request, type Response } from "express";
-import { WebSocket, WebSocketServer } from "ws";
+import express from "express";
 import { SOURCE_LABEL } from "../shared/protocol.ts";
 import "./reference-node.ts";
 import { fileArchive } from "./archive-files.ts";
 import { ROOT, config } from "./config.ts";
 import { airports, datasetSizes } from "./reference.ts";
-import { Service, failure, type Peer } from "./service.ts";
+import { Service } from "./service.ts";
 import { radarTile, tile } from "./tiles.ts";
+import { web } from "./web.ts";
 import { clouds } from "./weather.ts";
 
 const service = new Service(fileArchive(config.history.dir));
@@ -33,47 +32,13 @@ app.get("/api/tiles/:set/:z/:x/:y", async (q, res) => {
   res.set("cache-control", q.params.set === "radar" ? "public, max-age=300" : "public, max-age=604800, immutable").type(t.type).send(t.body);
 });
 
-app.use("/api", async (q, res) => {
-  const r = await service.api(new URL(q.originalUrl, "http://localhost"));
-  res.status(r.status);
-  r.headers.forEach((v, k) => res.set(k, v));
-  res.end(Buffer.from(await r.arrayBuffer()));
-});
-
-const web = join(ROOT, "dist");
-if (existsSync(web)) {
-  app.use("/assets", express.static(join(web, "assets"), { immutable: true, maxAge: "1y" }));
-  app.use(express.static(web, { maxAge: "1h", setHeaders: (res, p) => { if (p.endsWith(".html")) res.setHeader("cache-control", "no-cache"); } }));
+const site = join(ROOT, "dist");
+if (existsSync(site)) {
+  app.use("/assets", express.static(join(site, "assets"), { immutable: true, maxAge: "1y" }));
+  app.use(express.static(site, { maxAge: "1h", setHeaders: (res, p) => { if (p.endsWith(".html")) res.setHeader("cache-control", "no-cache"); } }));
 }
 
-app.use((err: Error, _q: Request, res: Response, _n: NextFunction) => {
-  const f = failure(err);
-  if (res.headersSent) return void res.end();
-  res.status(f.status).json({ error: f.message });
-});
-
-/* ---------- WebSocket ---------- */
-
-const server = createServer(app);
-const wss = new WebSocketServer({ server, path: "/live", maxPayload: 4096, perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
-const alive = new WeakSet<WebSocket>();
-
-wss.on("connection", (ws) => {
-  const peer: Peer = { send: (d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); }, backlog: () => ws.bufferedAmount };
-  alive.add(ws);
-  service.join(peer);
-  ws.on("pong", () => alive.add(ws));
-  ws.on("message", (data, binary) => { if (!binary) service.hear(peer, String(data)); });
-  ws.on("close", () => service.leave(peer));
-  ws.on("error", () => ws.terminate());
-});
-
-setInterval(() => {
-  for (const ws of wss.clients) {
-    if (!alive.delete(ws)) ws.terminate();
-    else ws.ping();
-  }
-}, 30_000);
+const { server } = web(app, service);
 
 /* ---------- Start ---------- */
 

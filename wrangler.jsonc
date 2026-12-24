@@ -12,7 +12,7 @@
   // The adsb.lol key does not belong here: the app asks for it and the Durable Object keeps it.
   "vars": {
     "SOURCES": "adsblol",
-    "ASK_FOR_KEY": "1",
+    "ASK_FOR_KEY": "requested",
     "OFF_REASON": "Not available to the hosted version",
     "HISTORY_INTERVAL_S": "120",
     "HISTORY_MAX_MB": "800",

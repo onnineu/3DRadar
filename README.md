@@ -26,22 +26,41 @@ The server has to be able to reach these hosts:
 
 Any of them can be missing. The app keeps going with the rest and shows which source is down.
 
-## The hosted version
+## The hosted versions
 
-The same app runs on Cloudflare's free plan at https://flight-radar-3d.connectai.workers.dev. To publish your own copy:
+The same app can run without a computer of your own.
+
+### Render
+
+[Create the service](https://render.com/deploy?repo=https://github.com/onnineu/3DRadar) on Render's free plan. `render.yaml` holds the settings, and Render asks for one value, an adsb.lol key. An anonymous key from https://www.adsb.lol/mmb is enough and lasts 30 days; put the next one under Environment in Render's dashboard.
+
+The free plan sleeps after 15 minutes without visitors and takes about a minute to wake up. It has no disk, so the timeline starts empty after each sleep.
+
+### Netlify
+
+Ready but not published. `netlify.toml` and `netlify/server/index.ts` run the Node server as a [Netlify Server](https://docs.netlify.com/build/server/). It differs from running the server yourself:
+
+- **It sleeps while nobody watches.** The first visitor wakes it, so recordings cover only the time somebody was watching. They are kept in Netlify Blobs for 24 hours.
+- **Limited hours.** Netlify counts the time the server is awake against credits shared by every site of the account. The server therefore closes itself after 40 hours in any 31 days and says when it opens again. Set `HOURS_PER_MONTH` on the site to change that. A tab that has been hidden for five minutes lets go of the server.
+- **It needs an adsb.lol key.** An anonymous one from https://www.adsb.lol/mmb is enough and lasts 30 days. The app asks for a key when nothing else delivers positions, checks it with adsb.lol and keeps it on the server.
+- **Map pictures** load straight from their publishers instead of through a cache.
+
+### Cloudflare
+
+https://flight-radar-3d.connectai.workers.dev runs on Cloudflare's free plan. To publish your own copy:
 
 ```bash
 npm run build:cloud
 npx wrangler deploy
 ```
 
-It differs from running the server yourself:
+What to know about it:
 
 - **One network.** Only adsb.lol answers requests from Cloudflare. adsb.fi refuses them and OpenSky does not reply.
-- **It needs a key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. Ask for a free key at https://www.adsb.lol/request. The anonymous keys from its portal are refused through Cloudflare. The app asks for a key while none works, checks it with adsb.lol and keeps it on the server.
+- **It needs a requested key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. It also refuses anonymous keys through Cloudflare. Ask for a free key at https://www.adsb.lol/request and paste it into the app.
 - **Slower updates.** With 500 requests a day the world refreshes about every 60 to 80 seconds while someone watches.
 - **Recording** runs while someone watches, then every 15 minutes for a day after the last visit.
-- **Map pictures** load straight from their publishers instead of through a cache.
+- **Map pictures** load straight from their publishers, as on Netlify.
 
 ## Optional: an OpenSky account
 

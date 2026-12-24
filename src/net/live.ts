@@ -1,5 +1,5 @@
-import { decodeFrame, type ClientMessage, type Frame, type StatusMessage } from "../../shared/protocol.ts";
-import { set } from "../state.ts";
+import { decodeFrame, type ClientMessage, type ClosedMessage, type Frame, type StatusMessage } from "../../shared/protocol.ts";
+import { get, set } from "../state.ts";
 
 /** WebSocket link to the server, with automatic reconnection. */
 export class LiveLink {
@@ -13,7 +13,6 @@ export class LiveLink {
   private offsets: number[] = [];
   private heard = 0;
   private away: ReturnType<typeof setTimeout> | undefined;
-  private paused = false;
 
   constructor(private onFrame: (f: Frame) => void) {
     addEventListener("online", () => this.connect());
@@ -26,13 +25,13 @@ export class LiveLink {
     // A tab nobody has looked at for five minutes lets go of the feed and picks it up again when shown.
     document.addEventListener("visibilitychange", () => {
       clearTimeout(this.away);
-      if (document.hidden) this.away = setTimeout(() => { this.paused = true; this.ws?.close(); }, 5 * 60_000);
-      else { this.paused = false; this.connect(); }
+      if (document.hidden) this.away = setTimeout(() => { set({ resting: true }); this.ws?.close(); }, 5 * 60_000);
+      else if (!get().closed) { set({ resting: false }); this.connect(); }
     });
   }
 
   connect() {
-    if (this.paused) return;
+    if (get().resting) return;
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
     set({ link: { state: this.attempts ? "lost" : "connecting", since: Date.now(), attempts: this.attempts } });
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);
@@ -48,9 +47,10 @@ export class LiveLink {
     ws.onmessage = (e) => {
       this.heard = Date.now();
       if (typeof e.data === "string") {
-        const m = JSON.parse(e.data) as StatusMessage;
+        const m = JSON.parse(e.data) as StatusMessage | ClosedMessage;
+        if (m.type === "closed") return set({ closed: m, resting: true });
         this.sync(m.time);
-        if (m.type === "status") set({ status: m });
+        set({ status: m });
       } else {
         const { frame } = decodeFrame(e.data as ArrayBuffer);
         this.sync(frame.time);
@@ -60,7 +60,7 @@ export class LiveLink {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
-      if (this.paused) { this.attempts = 0; return; }
+      if (get().resting) { this.attempts = 0; return; }
       this.attempts++;
       set({ link: { state: "lost", since: Date.now(), attempts: this.attempts } });
       setTimeout(() => this.connect(), Math.min(15000, 800 * 1.7 ** Math.min(this.attempts, 6)));

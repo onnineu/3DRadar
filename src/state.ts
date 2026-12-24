@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AircraftDetail, HistoryIndex, StatusMessage, TrackResponse } from "../shared/protocol.ts";
+import type { AircraftDetail, ClosedMessage, HistoryIndex, StatusMessage, TrackResponse } from "../shared/protocol.ts";
 
 export interface Layers {
   aircraft: boolean; commercial: boolean; cargo: boolean; private: boolean; helicopter: boolean; military: boolean; other: boolean; ground: boolean;
@@ -16,6 +16,10 @@ interface State {
   layers: Layers;
   settings: Settings;
   link: Link;
+  /** Not using the server: this tab has been hidden for a while, or the server is closed. */
+  resting: boolean;
+  /** Set when the hosted version has no viewing hours left. */
+  closed: ClosedMessage | null;
   status: StatusMessage | null;
   visible: number;
   airportsShown: number;
@@ -50,6 +54,8 @@ export const useApp = create<State>(() => ({
   }),
   settings: saved("fr3d.settings", { colorBy: "category", imagery: "sentinel", labels: true, clusters: true, autoRotate: true, units: "aviation", routeDensity: 0.6, quality: "auto", brightness: 1 } as Settings),
   link: { state: "connecting", since: Date.now(), attempts: 0 },
+  resting: false,
+  closed: null,
   status: null,
   visible: 0,
   airportsShown: 0,

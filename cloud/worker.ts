@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { gunzipSync } from "node:zlib";
 import { config } from "../server/config.ts";
-import { UA } from "../server/http.ts";
+import { takeKey } from "../server/key.ts";
 import { setReference } from "../server/reference.ts";
 import { Service, type Peer } from "../server/service.ts";
 import { sqlArchive } from "./archive-sql.ts";
@@ -25,7 +25,6 @@ export class Radar extends DurableObject<Env> {
   private visitors = new Map<Peer, { socket: ServerSocket; heard: number }>();
   private emptySince = 0;
   private rows = new Map<string, string | null>();
-  private keyTriedAt = 0;
 
   /** Loads the tables on first use after each cold start; about a second. */
   private ready(): Promise<Service> {
@@ -64,33 +63,8 @@ export class Radar extends DurableObject<Env> {
     const url = new URL(req.url);
     const service = await this.ready();
     if (url.pathname === "/live") return this.live(service);
-    return url.pathname === "/api/key" ? this.takeKey(service, req) : service.api(url);
-  }
-
-  /**
-   * Takes an adsb.lol key from the app, only while none works. It is tried first, then stored here;
-   * no answer ever contains it.
-   */
-  private async takeKey(service: Service, req: Request): Promise<Response> {
-    const say = (status: number, error: string) => Response.json({ error }, { status });
-    if (req.method !== "POST") return say(405, "send the key with POST");
-    const network = service.scheduler.keyless;
-    if (!network) return say(409, "A working key is already in place.");
-    // The format is not documented, so take whatever was pasted, even with words around it; adsb.lol is the judge.
-    const text = (await req.text()).slice(0, 4000).trim(), key = /sk-lol-[^\s"'<>]+/.exec(text)?.[0] ?? text;
-    if (!/^[!-~]{8,1000}$/.test(key)) return say(400, "That does not look like an adsb.lol key. It starts with sk-lol-.");
-    if (Date.now() - this.keyTriedAt < 3000) return say(429, "One moment, then try again.");
-    this.keyTriedAt = Date.now();
-    const answer = await fetch(`${config.adsblol}/v2/type/A388`, { headers: { "user-agent": UA, "x-api-key": key }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
-    const words = answer?.ok ? "" : ((await answer?.text().catch(() => "")) ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-    if (answer?.ok) await answer.body?.cancel();
-    if (answer?.status === 401 || answer?.status === 403) return say(400, `adsb.lol does not accept that key. It answered: ${answer.status} ${words}`);
-    // 429 is a genuine key that has used up today's requests. Keep it; tomorrow it works.
-    if (!answer?.ok && answer?.status !== 429) return say(502, "adsb.lol is not answering right now. Try again in a minute.");
-    await this.ctx.storage.put("adsblolKey", key);
-    config.adsblolKey = key;
-    network.useKey(key);
-    return Response.json({ ok: true });
+    if (url.pathname === "/api/key" && req.method === "POST") return takeKey(service, await req.text(), (key) => this.ctx.storage.put("adsblolKey", key));
+    return service.api(url);
   }
 
   private live(service: Service): Response {

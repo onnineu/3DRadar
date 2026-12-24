@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Hosts without a file system (Cloudflare) have no module path; nothing there reads from ROOT.
-export const ROOT = import.meta.url ? join(dirname(fileURLToPath(import.meta.url)), "..") : "/";
+export const ROOT = process.env.RADAR_ROOT ?? (import.meta.url ? join(dirname(fileURLToPath(import.meta.url)), "..") : "/");
 
 // Minimal .env support so `npm start` works without extra tooling. Real environment variables win.
 const envFile = join(ROOT, ".env");
@@ -31,8 +31,8 @@ export const config = {
   },
   adsblol: process.env.ADSBLOL_API ?? "https://api.adsb.lol",
   adsblolKey: process.env.ADSBLOL_API_KEY ?? "",
-  /** Hosts whose shared address leaves no keyless quota let the app ask for an adsb.lol key. */
-  askForKey: process.env.ASK_FOR_KEY === "1",
+  /** Lets the app ask for an adsb.lol key: "any" kind, or only a "requested" one where anonymous keys are refused. */
+  askForKey: (["any", "requested"] as const).find((k) => k === process.env.ASK_FOR_KEY),
   airplaneslive: process.env.AIRPLANESLIVE_API ?? "https://api.airplanes.live",
   airplanesliveKey: process.env.AIRPLANESLIVE_API_KEY ?? "",
   adsbfi: process.env.ADSBFI_API ?? "https://opendata.adsb.fi/api",
