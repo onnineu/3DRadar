@@ -12,6 +12,8 @@ export class LiveLink {
   clockOffset = 0;
   private offsets: number[] = [];
   private heard = 0;
+  private away: ReturnType<typeof setTimeout> | undefined;
+  private paused = false;
 
   constructor(private onFrame: (f: Frame) => void) {
     addEventListener("online", () => this.connect());
@@ -19,9 +21,18 @@ export class LiveLink {
       // Status arrives every 3 s; a long silence means the socket is dead even if the browser has not noticed.
       if (this.ws?.readyState === WebSocket.OPEN && Date.now() - this.heard > 15000) this.ws.close();
     }, 5000);
+    // Repeating the view tells the server this browser is still there.
+    setInterval(() => { if (this.view) this.post(this.view); }, 30_000);
+    // A tab nobody has looked at for five minutes lets go of the feed and picks it up again when shown.
+    document.addEventListener("visibilitychange", () => {
+      clearTimeout(this.away);
+      if (document.hidden) this.away = setTimeout(() => { this.paused = true; this.ws?.close(); }, 5 * 60_000);
+      else { this.paused = false; this.connect(); }
+    });
   }
 
   connect() {
+    if (this.paused) return;
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
     set({ link: { state: this.attempts ? "lost" : "connecting", since: Date.now(), attempts: this.attempts } });
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);
@@ -49,6 +60,7 @@ export class LiveLink {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      if (this.paused) { this.attempts = 0; return; }
       this.attempts++;
       set({ link: { state: "lost", since: Date.now(), attempts: this.attempts } });
       setTimeout(() => this.connect(), Math.min(15000, 800 * 1.7 ** Math.min(this.attempts, 6)));

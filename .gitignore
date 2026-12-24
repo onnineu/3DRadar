@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-server/
+dist-cloud/
+.wrangler/
 data/history/
 data/tile-cache/
 *.log

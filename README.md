@@ -26,6 +26,24 @@ The server has to be able to reach these hosts:
 
 Any of them can be missing. The app keeps going with the rest and shows which source is down.
 
+## The hosted version
+
+The same app runs on Cloudflare's free plan at https://flight-radar-3d.connectai.workers.dev. To publish your own copy:
+
+```bash
+npm run build:cloud
+npx wrangler deploy
+npx wrangler secret put ADSBLOL_API_KEY
+```
+
+It differs from running the server yourself:
+
+- **One network.** Only adsb.lol answers requests from Cloudflare. adsb.fi refuses them and OpenSky does not reply.
+- **It needs a key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. A free key from https://www.adsb.lol/mmb has its own quota. Keys made without an account expire after 30 days.
+- **Slower updates.** With 500 requests a day the world refreshes about every 40 to 80 seconds while someone watches.
+- **Recording** runs while someone watches, then every 15 minutes for a day after the last visit.
+- **Map pictures** load straight from their publishers instead of through a cache.
+
 ## Optional: an OpenSky account
 
 The app runs without any account. Without one, OpenSky allows 400 credits a day, so the server takes one of its global snapshots every 15 minutes and relies on the community networks in between. A free account raises that to one every 90 seconds and fills the last hour of the timeline on first start. Copy `.env.example` to `.env` and add the client ID and secret from your OpenSky account page.
@@ -73,6 +91,7 @@ routes, registry ──┘      └─ recorder ── ten-minute chunks ──�
 
 - `server/scheduler.ts` spreads requests to stay inside each network's limits, backs off on errors, and slows down when nobody is watching. `server/sweep.ts` chooses the next area.
 - `server/service.ts` is the application itself: live store, polling, recording and the API. `server/index.ts` runs it on Node and adds HTTP, WebSocket and the image cache.
+- `cloud/worker.ts` runs the same service on Cloudflare, in one Durable Object that all visitors share.
 - `server/store.ts` merges the networks; the newest fix wins.
 - `src/engine/` draws the globe. Aircraft are GPU instances that move in the vertex shader, so the frame rate does not depend on how many there are. Geometry is computed relative to the point in view, which keeps it steady from whole-Earth down to a runway and lets the globe unroll into a 2D map.
 - `scripts/build-data.ts` rebuilds the airport, airline, route, registry and airspace tables: `npm run data`.

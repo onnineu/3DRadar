@@ -170,7 +170,7 @@ export class Scheduler {
   constructor(readonly store: Store) {
     const on = new Set(config.sources);
     this.osState.enabled = on.has("opensky");
-    if (on.has("adsblol")) this.networks.push(new WorldNetwork("adsblol", Source.AdsbLol, config.adsblol, this));
+    if (on.has("adsblol")) this.networks.push(new WorldNetwork("adsblol", Source.AdsbLol, config.adsblol, this, config.adsblolKey ? { "x-api-key": config.adsblolKey } : {}));
     if (on.has("airplaneslive") && config.airplanesliveKey) this.networks.push(new WorldNetwork("airplaneslive", Source.AirplanesLive, config.airplaneslive, this, { "x-api-key": config.airplanesliveKey }));
     if (on.has("adsbfi")) this.networks.push(new AreaNetwork("adsbfi", Source.AdsbFi, config.adsbfi, this));
   }
@@ -239,11 +239,11 @@ export class Scheduler {
     list.push({
       id: "opensky", label: SOURCE_LABEL[Source.OpenSky], lastOk: o.lastOk, aircraft: bySource[Source.OpenSky], requests: o.requests, errors: o.errors,
       state: !o.enabled ? "off" : o.limited ? "limited" : age < this.opensky.periodMs * 1.7 ? (o.error ? "degraded" : "ok") : o.error ? "down" : "starting",
-      detail: !o.enabled ? "Switched off" : o.limited ? "Daily credits used up, waiting for the reset" : o.error ? o.error : `Whole world ${every}${this.opensky.remaining !== null ? `, ${this.opensky.remaining} credits left today` : ""}`,
+      detail: !o.enabled ? config.offReason : o.limited ? "Daily credits used up, waiting for the reset" : o.error ? o.error : `Whole world ${every}${this.opensky.remaining !== null ? `, ${this.opensky.remaining} credits left today` : ""}`,
     });
-    off("adsblol", Source.AdsbLol, "Switched off");
-    off("adsbfi", Source.AdsbFi, "Switched off");
-    off("airplaneslive", Source.AirplanesLive, config.sources.includes("airplaneslive") ? "Needs an API key" : "Switched off");
+    off("adsblol", Source.AdsbLol, config.offReason);
+    off("adsbfi", Source.AdsbFi, config.offReason);
+    off("airplaneslive", Source.AirplanesLive, config.sources.includes("airplaneslive") ? "Needs an API key" : config.offReason);
     return list;
   }
 }

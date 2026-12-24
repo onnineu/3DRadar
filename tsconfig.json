@@ -4,5 +4,5 @@
     "jsx": "react-jsx", "strict": true, "noUnusedLocals": true, "noUnusedParameters": true, "noFallthroughCasesInSwitch": true,
     "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true, "isolatedModules": true, "types": ["node", "vite/client"]
   },
-  "include": ["server", "shared", "src", "scripts", "test", "vite.config.ts"]
+  "include": ["server", "cloud", "shared", "src", "scripts", "test", "vite.config.ts"]
 }

@@ -2,6 +2,7 @@ import { Color, Group, LinearSRGBColorSpace, Scene, WebGLRenderer } from "three"
 import { DEG, EARTH_NM, distanceKm, wrapPi } from "../../shared/geo.ts";
 import { Category, FLAG_GROUND, FrameType, U16_NONE, type Frame, type Metar, type Sigmet } from "../../shared/protocol.ts";
 import { LiveLink } from "../net/live.ts";
+import { cloudsUrl, setRadarFrame, tileUrl } from "../net/images.ts";
 import { Player, type Snapshot } from "../net/playback.ts";
 import { loadRunways, ref, type Airport } from "../net/reference.ts";
 import { get, set, setInfo, setPlayback, useApp } from "../state.ts";
@@ -72,9 +73,8 @@ export class Engine {
     this.renderer.sortObjects = true;
     this.overlay = new Overlay(canvas2d);
     this.earth = new Earth(() => set({ booted: true }));
-    const url = (setName: string) => (z: number, x: number, y: number) => `/api/tiles/${setName}/${z}/${x}/${y}`;
-    this.imagery = new TileLayer({ url: (z, x, y) => url(get().settings.imagery)(z, x, y), minZ: 2, maxZ: 13, overlay: false, surface: this.earth.surface, order: 3, detail: 0.62 });
-    this.radar = new TileLayer({ url: url("radar"), minZ: 1, maxZ: 7, overlay: true, surface: this.earth.surface, order: 9, detail: 0.5 });
+    this.imagery = new TileLayer({ url: (z, x, y) => tileUrl(get().settings.imagery, z, x, y), minZ: 2, maxZ: 13, overlay: false, surface: this.earth.surface, order: 3, detail: 0.62 });
+    this.radar = new TileLayer({ url: (z, x, y) => tileUrl("radar", z, x, y), minZ: 1, maxZ: 7, overlay: true, surface: this.earth.surface, order: 9, detail: 0.5 });
     this.airports = new PointLayer(true, 14, this.dpr);
     this.stations = new PointLayer(false, 13, this.dpr);
     (this.earth.stars.material as unknown as { uniforms: { uDpr: { value: number } } }).uniforms.uDpr = this.dpr;
@@ -233,9 +233,12 @@ export class Engine {
     this.scene.add(this.sigmetLines);
   }
 
+  /** Shows the newest radar picture; tiles of the previous one are dropped. */
+  setRadar(frame: string) { if (setRadarFrame(frame)) this.radar.clear(); }
+
   loadClouds() {
-    this.earth.setClouds(`/api/clouds.jpg?h=${Math.floor(Date.now() / 3_600_000)}`, () => {
-      fetch("/api/clouds.jpg", { method: "HEAD" }).then((r) => {
+    this.earth.setClouds(`${cloudsUrl}?h=${Math.floor(Date.now() / 3_600_000)}`, () => {
+      fetch(cloudsUrl, { method: "HEAD" }).then((r) => {
         const m = r.headers.get("last-modified");
         setInfo({ clouds: m ? `Satellite mosaic, ${new Date(m).toISOString().slice(11, 16)} UTC` : "Satellite mosaic, updated 3-hourly" });
       }, () => setInfo({ clouds: "Satellite mosaic, updated 3-hourly" }));

@@ -21,6 +21,8 @@ const num = (name: string, fallback: number) => {
 export const config = {
   port: num("PORT", 8080),
   sources: (process.env.SOURCES ?? "opensky,adsblol,airplaneslive,adsbfi").split(",").map((s) => s.trim()).filter(Boolean),
+  /** What the status panel says about networks left out of SOURCES. */
+  offReason: process.env.OFF_REASON ?? "Switched off",
   opensky: {
     api: process.env.OPENSKY_API ?? "https://opensky-network.org/api",
     auth: process.env.OPENSKY_AUTH ?? "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token",
@@ -28,6 +30,7 @@ export const config = {
     clientSecret: process.env.OPENSKY_CLIENT_SECRET ?? "",
   },
   adsblol: process.env.ADSBLOL_API ?? "https://api.adsb.lol",
+  adsblolKey: process.env.ADSBLOL_API_KEY ?? "",
   airplaneslive: process.env.AIRPLANESLIVE_API ?? "https://api.airplanes.live",
   airplanesliveKey: process.env.AIRPLANESLIVE_API_KEY ?? "",
   adsbfi: process.env.ADSBFI_API ?? "https://opendata.adsb.fi/api",

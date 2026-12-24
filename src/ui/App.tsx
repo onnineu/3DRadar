@@ -86,7 +86,7 @@ function useWeather(up: boolean) {
   }, [up, weather]);
   useEffect(() => {
     if (!up || !radar) return;
-    const load = () => fetch("/api/weather/radar").then((r) => (r.ok ? r.json() : Promise.reject())).then((r: { time: number } | null) => setInfo({ radar: r ? `RainViewer, ${ago(Date.now() - r.time)}` : "No radar frame published" }), () => setInfo({ radar: "Radar service unreachable" }));
+    const load = () => fetch("/api/weather/radar").then((r) => (r.ok ? r.json() : Promise.reject())).then((r: { time: number; frame: string } | null) => { app.engine?.setRadar(r?.frame ?? ""); setInfo({ radar: r ? `RainViewer, ${ago(Date.now() - r.time)}` : "No radar frame published" }); }, () => setInfo({ radar: "Radar service unreachable" }));
     void load();
     const id = setInterval(load, 5 * 60_000);
     return () => clearInterval(id);

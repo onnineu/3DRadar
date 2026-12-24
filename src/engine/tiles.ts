@@ -207,6 +207,8 @@ void main() {
   private pump() {
     while (this.active < 8 && this.queue.length) {
       const t = this.queue.shift()!;
+      const src = this.opt.url(t.z, t.x, t.y);
+      if (!src) { t.state = "failed"; t.retryAt = performance.now() + 2000; continue; } // nothing published there (yet)
       this.active++;
       t.retryAt = Infinity;
       const img = new Image();
@@ -235,7 +237,7 @@ void main() {
         t.retryAt = performance.now() + 20000;
         if (++this.errors > 5 && this.loaded === 0) this.failing = true;
       };
-      img.src = this.opt.url(t.z, t.x, t.y);
+      img.src = src;
     }
   }
 
