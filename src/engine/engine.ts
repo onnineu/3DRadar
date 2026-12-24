@@ -11,6 +11,7 @@ import { AircraftLayer, type Plane, type Shown } from "./aircraft.ts";
 import { Earth } from "./earth.ts";
 import { shared } from "./glsl.ts";
 import { Overlay } from "./overlay.ts";
+import { Pace } from "./pace.ts";
 import { PointLayer } from "./points.ts";
 import { PathLine, RouteLayer, greatCircle, hairlines, type PathPoint } from "./ribbon.ts";
 import { TileLayer } from "./tiles.ts";
@@ -47,9 +48,12 @@ export class Engine {
   private runwayLines = new PathLine({ color: css("#7fe3ff"), width: 1.5, order: 12, alpha: 0.7 });
   private overlay: Overlay;
   private dpr = { value: 1 };
-  private quality = 1;
+  private pace = new Pace();
+  private worked = 0;
+  private resizeDue = false;
+  private hoverAt = 0;
+  private legs = new Map<number, number>();
   private frames = 0;
-  private slowSince = 0;
   private fpsAt = 0;
   private last = 0;
   private raf = 0;
@@ -68,7 +72,7 @@ export class Engine {
   sigmets: Sigmet[] = [];
 
   constructor(private gl: HTMLCanvasElement, canvas2d: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas: gl, antialias: true, powerPreference: "high-performance", alpha: false });
+    this.renderer = new WebGLRenderer({ canvas: gl, antialias: (devicePixelRatio || 1) < 1.75, powerPreference: "high-performance", alpha: false });
     this.renderer.outputColorSpace = LinearSRGBColorSpace; // shaders already write display values
     this.renderer.setClearColor(0x01040b, 1);
     this.renderer.sortObjects = true;
@@ -153,12 +157,21 @@ export class Engine {
   private onSnapshot(a: Snapshot, b: Snapshot | null, reset: boolean) {
     if (!get().playback.on) return;
     const now = this.player.time;
-    if (reset || Math.abs(now - this.layer.epoch) > 2 * 3_600_000) {
+    const anew = reset || Math.abs(now - this.layer.epoch) > 2 * 3_600_000;
+    if (anew) {
       this.layer.clear(now);
       for (const p of this.recorded.values()) p.slot = -1;
     }
+    const job = this.applySnapshot(a, b, now);
+    if (anew) { this.jobs.delete("snapshot"); while (!job.next().done); }
+    else this.jobs.set("snapshot", job);
+  }
+  private *applySnapshot(a: Snapshot, b: Snapshot | null, now: number): Generator<undefined, void> {
+    let count = 0;
     for (const [icao, p] of this.recorded) if (!a.positions.has(icao)) { this.layer.remove(p); this.recorded.delete(icao); }
+    yield;
     for (const [icao, pos] of a.positions) {
+      if (++count % 200 === 0) yield;
       const id = a.identity(icao);
       const n = b?.positions.get(icao);
       const next = n && n.fix > pos.fix ? { lat: n.lat, lon: n.lon, fix: n.fix, alt: n.alt } : null;
@@ -188,6 +201,7 @@ export class Engine {
   goLive() {
     if (!get().playback.on) return;
     this.player.stop();
+    this.jobs.delete("snapshot");
     this.recorded.clear();
     this.planes = this.live;
     this.layer.uniforms.uCoast.value = 180;
@@ -252,8 +266,11 @@ export class Engine {
     }, () => setInfo({ clouds: "Live mosaic unreachable: showing a static texture" }));
   }
 
+  private turning = true;
   private applySettings(imageryChanged: boolean) {
     const { layers: l, settings: s } = get();
+    if (s.autoRotate && !this.turning) this.view.used = false; // switched on again
+    this.turning = s.autoRotate;
     const u = this.layer.uniforms;
     const cats = CAT_KEYS.map((k) => (l[k] ? 1 : 0));
     u.uCat.value = cats;
@@ -263,7 +280,6 @@ export class Engine {
     this.layer.mesh.visible = l.aircraft;
     this.routes.mesh.visible = l.aircraft && l.routes;
     this.airports.points.visible = l.airports || l.majorAirports;
-    this.earth.clouds.visible = l.clouds;
     this.stations.points.visible = l.weather;
     if (this.sigmetLines) this.sigmetLines.visible = l.weather;
     this.radar.enabled = l.radar;
@@ -281,81 +297,124 @@ export class Engine {
 
   private bind() {
     const el = this.gl;
-    const pts = new Map<number, { x: number; y: number }>();
-    let moved = 0, downAt = 0, pinch = 0, twist = 0, midY = 0, mode: "pan" | "orbit" = "pan";
+    const pts = new Map<number, { x: number; y: number }>(), v = this.view;
+    let moved = 0, downAt = 0, heldAt = 0, from = { x: 0, y: 0 }, mode: "pan" | "orbit" | "lens" = "pan", dragging = false;
+    let two: { kind: "" | "tilt" | "pinch"; d: number; w: number; x: number; y: number; from: [number, number] } | null = null;
+    let tap = { t: -1e9, x: 0, y: 0 }, touchAt = -1e9;
     const on = <K extends keyof HTMLElementEventMap>(t: EventTarget, k: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(k, f as EventListener, o);
       this.disposers.push(() => t.removeEventListener(k, f as EventListener));
     };
+    const pair = () => {
+      const [a, b] = [...pts.values()];
+      return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), w: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, ya: a.y, yb: b.y };
+    };
+    const cursor = () => { el.style.cursor = dragging ? "grabbing" : this.hover || this.hoverAirport ? "pointer" : "grab"; };
     on(el, "contextmenu", (e) => e.preventDefault());
     on(el, "pointerdown", (e) => {
+      if (e.button === 1) e.preventDefault(); // the middle button turns the view here, it does not scroll
       el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
-      if (pts.size === 1) { moved = 0; downAt = performance.now(); }
-      mode = e.button === 2 || e.ctrlKey || e.shiftKey ? "orbit" : "pan";
-      this.view.grab();
-      if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        pinch = Math.hypot(a.x - b.x, a.y - b.y); twist = Math.atan2(b.y - a.y, b.x - a.x); midY = (a.y + b.y) / 2;
+      if (pts.size === 1) {
+        moved = 0; downAt = heldAt = e.timeStamp; from = { x: e.offsetX, y: e.offsetY }; two = null;
+        const again = e.pointerType !== "mouse" && downAt - tap.t < 320 && Math.hypot(e.offsetX - tap.x, e.offsetY - tap.y) < 40;
+        // While following, dragging swings the camera around the aircraft instead of leaving it.
+        mode = again ? "lens" : e.button === 1 || e.button === 2 || e.ctrlKey || e.shiftKey || get().following ? "orbit" : "pan";
+        v.grab(e.offsetX, e.offsetY, mode === "pan" ? "drag" : "turn");
+      } else if (pts.size === 2) {
+        const p = pair();
+        two = { kind: "", ...p, from: [p.ya, p.yb] };
+        v.grab(p.x, p.y, "turn");
       }
     });
     on(el, "pointermove", (e) => {
       this.pointer = { x: e.offsetX, y: e.offsetY, over: e.pointerType === "mouse" };
       const p = pts.get(e.pointerId);
       if (!p) return;
-      const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
+      const dx = e.offsetX - p.x, dy = e.offsetY - p.y, still = moved < 5;
       p.x = e.offsetX; p.y = e.offsetY;
       moved += Math.abs(dx) + Math.abs(dy);
-      if (moved < 5) return;
+      if (moved < 5) { heldAt = e.timeStamp; return; }
       if (pts.size === 1) {
-        // While following, dragging swings the camera around the aircraft instead of leaving it.
-        if (mode === "orbit" || get().following) this.view.orbit(dx * 0.006, -dy * 0.005);
-        else this.view.drag(dx, dy);
-      } else if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y), w = Math.atan2(b.y - a.y, b.x - a.x), m = (a.y + b.y) / 2;
-        this.view.zoom(pinch / Math.max(1, d), get().following ? undefined : (a.x + b.x) / 2, m);
-        const dw = wrapPi(w - twist);
-        if (Math.abs(dw) < 0.5) this.view.orbit(dw, -(m - midY) * 0.004);
-        pinch = d; twist = w; midY = m;
+        dragging = true;
+        if (still) {
+          cursor();
+          // Take hold where the hand really started to move, so that the globe neither jumps nor loses a quick flick.
+          const k = Math.min(1, 5 / Math.max(1, Math.hypot(p.x - from.x, p.y - from.y)));
+          if (mode === "pan") v.grab(from.x + (p.x - from.x) * k, from.y + (p.y - from.y) * k, "drag", heldAt);
+        }
+        if (mode === "pan") v.dragTo(p.x, p.y, e.timeStamp);
+        else if (mode === "lens") v.zoom(Math.exp(-dy * 0.008));
+        else v.orbit(dx * 0.006, -dy * 0.005);
+      } else if (pts.size === 2 && two) {
+        const q = pair();
+        if (!two.kind) {
+          // Both fingers going up or down together tilt the view; anything else moves, zooms and turns it.
+          const a = q.ya - two.from[0], b = q.yb - two.from[1], grown = Math.abs(q.d - two.d), turned = Math.abs(wrapPi(q.w - two.w)) * q.d;
+          if (a * b > 0 && Math.min(Math.abs(a), Math.abs(b)) > 9 && grown < 14 && turned < 26) two.kind = "tilt";
+          else if (grown > 9 || turned > 26 || Math.abs(q.x - two.x) > 14) { two.kind = "pinch"; if (!get().following) v.grab(q.x, q.y); }
+          else return;
+        } else if (two.kind === "tilt") v.orbit(0, -(q.y - two.y) * 0.005);
+        else {
+          v.pinch(two.d / q.d, wrapPi(q.w - two.w));
+          if (!get().following) v.dragTo(q.x, q.y, e.timeStamp);
+        }
+        Object.assign(two, { d: q.d, w: q.w, x: q.x, y: q.y });
       }
     });
     const up = (e: PointerEvent) => {
       if (!pts.delete(e.pointerId)) return;
-      if (pts.size === 0) {
-        this.view.release();
-        if (moved < 5 && performance.now() - downAt < 500 && e.type === "pointerup" && e.button === 0) this.click(e.offsetX, e.offsetY, e.pointerType !== "mouse");
+      if (pts.size === 1) {
+        // One finger is still down: it carries on alone.
+        const [p] = pts.values();
+        two = null; mode = get().following ? "orbit" : "pan";
+        v.grab(p.x, p.y, mode === "pan" ? "drag" : "turn");
+        return;
       }
+      if (pts.size) return;
+      v.release(e.timeStamp);
+      dragging = false; cursor();
+      if (moved >= 5 || e.timeStamp - downAt > 500 || e.type !== "pointerup" || e.button !== 0) return;
+      const touch = e.pointerType !== "mouse";
+      if (touch) touchAt = e.timeStamp;
+      if (mode === "lens") { tap.t = -1e9; v.zoom(0.4, e.offsetX, e.offsetY); return; }
+      if (touch) tap = { t: e.timeStamp, x: e.offsetX, y: e.offsetY };
+      this.click(e.offsetX, e.offsetY, touch);
     };
     on(el, "pointerup", up);
     on(el, "pointercancel", up);
     on(el, "pointerleave", () => { this.pointer.over = false; });
-    on(el, "dblclick", (e) => this.view.zoom(0.4, e.offsetX, e.offsetY));
+    on(el, "dblclick", (e) => { if (e.timeStamp - touchAt > 1000) v.zoom(0.4, e.offsetX, e.offsetY); });
     on(el, "wheel", (e) => {
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
       const f = Math.exp(Math.max(-240, Math.min(240, e.deltaY * unit)) * (e.ctrlKey ? 0.008 : 0.0016));
-      this.view.zoom(f, get().following ? undefined : e.offsetX, e.offsetY);
+      v.zoom(f, get().following ? undefined : e.offsetX, e.offsetY);
     }, { passive: false });
+    const arrows = new Set<string>();
+    const steer = () => v.steer((arrows.has("ArrowRight") ? 1 : 0) - (arrows.has("ArrowLeft") ? 1 : 0), (arrows.has("ArrowUp") ? 1 : 0) - (arrows.has("ArrowDown") ? 1 : 0));
+    const drop = (e: Event) => { if (e instanceof KeyboardEvent ? arrows.delete(e.key) : arrows.size) { if (!(e instanceof KeyboardEvent)) arrows.clear(); steer(); } };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
-      const pan = 60;
-      if (e.key === "ArrowLeft") this.view.drag(pan, 0, false);
-      else if (e.key === "ArrowRight") this.view.drag(-pan, 0, false);
-      else if (e.key === "ArrowUp") this.view.drag(0, pan, false);
-      else if (e.key === "ArrowDown") this.view.drag(0, -pan, false);
+      if (e.key.startsWith("Arrow")) {
+        e.preventDefault();
+        if (get().following && !e.shiftKey) set({ following: false });
+        // With Shift the arrows turn and tilt instead of moving.
+        if (e.shiftKey) v.orbit(e.key === "ArrowLeft" ? -0.12 : e.key === "ArrowRight" ? 0.12 : 0, e.key === "ArrowUp" ? 0.09 : e.key === "ArrowDown" ? -0.09 : 0);
+        else if (!arrows.has(e.key)) { arrows.add(e.key); steer(); }
+      }
       else if (e.key === "+" || e.key === "=") this.view.zoom(0.7);
       else if (e.key === "-") this.view.zoom(1.4);
       else if (e.key === "h") this.home();
       else if (e.key === "n") this.view.resetNorth();
       else if (e.key === "Escape") { if (get().following) set({ following: false }); else this.select(null); }
-      else return;
-      if (e.key.startsWith("Arrow")) { e.preventDefault(); if (get().following) set({ following: false }); }
     };
     addEventListener("keydown", key);
+    addEventListener("keyup", drop);
+    addEventListener("blur", drop);
     const size = () => this.resize();
     addEventListener("resize", size);
-    this.disposers.push(() => { removeEventListener("keydown", key); removeEventListener("resize", size); });
+    this.disposers.push(() => { removeEventListener("keydown", key); removeEventListener("keyup", drop); removeEventListener("blur", drop); removeEventListener("resize", size); });
   }
 
   /** Nearest aircraft to a screen point. */
@@ -363,9 +422,11 @@ export class Engine {
     if (!get().layers.aircraft) return null;
     const now = this.now();
     let best: Plane | null = null, bestD = reach;
-    const near = this.view.radius() * 1.1 + 0.02;
+    const near = this.view.radius() * 1.1 + 0.02, at = this.view.around(x, y, reach);
     for (const p of this.planes.values()) {
-      if (p.slot < 0 || !this.layer.isVisible(p) || Math.abs(p.lat * DEG - this.view.lat) > near) continue;
+      if (p.slot < 0 || Math.abs(p.lat * DEG - this.view.lat) > near) continue;
+      if (at && (Math.abs(p.lat * DEG - at.lat) > at.r || Math.abs(wrapPi(p.lon * DEG - at.lon)) * Math.cos(p.lat * DEG) > at.r)) continue;
+      if (!this.layer.isVisible(p)) continue;
       const w = this.layer.shown(p, now);
       const s = this.view.project(w.lon, w.lat, w.h, this.scr);
       if (!s.visible) continue;
@@ -493,20 +554,42 @@ export class Engine {
   /* ---------- Frame ---------- */
 
   resize() {
-    const w = innerWidth, h = innerHeight;
+    const w = innerWidth, h = innerHeight, own = devicePixelRatio || 1;
     const q = get().settings.quality;
-    const cap = q === "low" ? 1 : q === "high" ? 2 : Math.min(2, (w * h > 2.6e6 ? 1.5 : 2) * this.quality);
-    const dpr = Math.max(0.6, Math.min(devicePixelRatio || 1, cap));
+    // Beyond about four million pixels more of them cost much and show little.
+    const full = Math.min(own, q === "low" ? 1 : 2, q === "high" ? 2 : Math.max(1, Math.sqrt(4.2e6 / (w * h))));
+    const dpr = Math.max(0.5, full * (q === "auto" ? this.pace.scale : 1));
+    this.resizeDue = false;
     this.dpr.value = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.view.resize(w, h);
-    this.overlay.resize(w, h, Math.min(devicePixelRatio || 1, 2));
+    this.overlay.resize(w, h, Math.min(own, 2, Math.max(1, Math.sqrt(6e6 / (w * h)))));
+  }
+
+  /** Work that can wait is done a slice at a time, so that no single frame is late because of it. */
+  private calm = matchMedia("(prefers-reduced-motion: reduce)");
+  private jobs = new Map<string, Generator<undefined, void>>();
+  private work(ms: number) {
+    const until = performance.now() + ms;
+    for (const [name, job] of this.jobs) {
+      while (!job.next().done) if (performance.now() > until) return;
+      this.jobs.delete(name);
+      if (performance.now() > until) return;
+    }
+  }
+
+  private km(a: Airport, b: Airport): number {
+    const key = a.idx * 65536 + b.idx;
+    let km = this.legs.get(key);
+    if (km === undefined) this.legs.set(key, (km = distanceKm(a.lat, a.lon, b.lat, b.lon)));
+    return km;
   }
 
   private routeSet: Plane[] = [];
   /** Choose which routes to draw: long-haul first when far out, whatever is in view when close. */
-  private refreshRoutes(now: number) {
+  private *refreshRoutes(): Generator<undefined, void> {
+    let n = 0;
     const { settings, selected } = get();
     const alt = this.view.altitude;
     const max = Math.round((this.view.width < 700 ? 900 : 2600) * settings.routeDensity * (alt > 0.6 ? lerp(0.34, 1, smooth(0.6, 1.5, alt)) : lerp(0.16, 0.34, smooth(0.1, 0.6, alt))));
@@ -514,27 +597,31 @@ export class Engine {
     const cLat = this.view.lat / DEG, cLon = this.view.lon / DEG;
     const list: { p: Plane; km: number; key: number }[] = [];
     for (const p of this.planes.values()) {
+      if (++n % 200 === 0) yield;
       const a = ref.airports[p.origin], b = ref.airports[p.dest];
       if (!a || !b || p.icao === selected || !this.layer.isVisible(p) || p.flags & FLAG_GROUND || a === b) continue;
       if (alt < 0.6 && distanceKm(cLat, cLon, p.lat, p.lon) > near) continue;
-      const km = distanceKm(a.lat, a.lon, b.lat, b.lon);
+      const km = this.km(a, b);
       // Mix long-haul arcs with an even, stable sample of the rest.
       const dice = ((p.icao * 2654435761) >>> 0) / 4294967296;
       list.push({ p, km, key: alt > 0.6 ? (Math.min(km, 9000) / 9000) * smooth(0.6, 1.5, alt) + dice * 0.55 : dice });
     }
     if (list.length > max) { list.sort((a, b) => b.key - a.key); list.length = max; }
-    this.routeSet = list.map((l) => l.p);
+    yield;
     this.routes.begin();
     for (const { p, km } of list) {
+      if (++n % 60 === 0) yield;
       const a = ref.airports[p.origin], b = ref.airports[p.dest];
-      const w = this.layer.shown(p, now), here: [number, number] = [w.lon / DEG, w.lat / DEG];
+      const w = this.layer.shown(p, this.now()), here: [number, number] = [w.lon / DEG, w.lat / DEG];
       const done = distanceKm(a.lat, a.lon, here[1], here[0]), left = distanceKm(here[1], here[0], b.lat, b.lon);
       const s = done / Math.max(1, done + left);
       this.routes.add({ from: [a.lon, a.lat], to: here, s0: 0, s1: s, km, category: p.category, id: p.icao, flown: true });
       this.routes.add({ from: here, to: [b.lon, b.lat], s0: s, s1: 1, km, category: p.category, id: p.icao, flown: false });
     }
     this.routes.end();
-    set({ routesShown: this.routes.mesh.visible ? list.length : 0 });
+    this.routeSet = list.map((l) => l.p);
+    const routesShown = this.routes.mesh.visible ? list.length : 0;
+    if (get().routesShown !== routesShown) set({ routesShown });
   }
 
   /** Received positions as a solid line, the remaining great circle as a dashed estimate. */
@@ -590,18 +677,20 @@ export class Engine {
   private frame = (t: number) => {
     if (this.stop) return;
     this.raf = requestAnimationFrame(this.frame);
-    const dt = Math.min(0.25, (t - this.last) / 1000);
+    const began = performance.now(), dt = Math.min(0.25, (t - this.last) / 1000);
+    if (get().settings.quality === "auto" && this.pace.frame(t - this.last, this.worked)) this.resizeDue = true;
+    if (this.resizeDue) this.resize(); // right before drawing: resizing empties the canvas
     this.last = t;
     const s = get(), v = this.view;
 
     if (s.playback.on) {
       this.player.step(dt * 1000);
-      if (t - this.clockAt > 200) { this.clockAt = t; setPlayback({ time: this.player.time }); }
+      if (t - this.clockAt > 250) { this.clockAt = t; setPlayback({ time: this.player.time }); }
     }
     const now = this.now();
     const sel = this.selectedPlane();
     if (s.following && sel) { const w = this.layer.shown(sel, now); v.track(w.lon, w.lat, dt); }
-    else if (s.settings.autoRotate && !v.flat && v.dist > 1.6 && !v.flying && s.selected === null && s.airport === null && t - v.lastInput > 6000 && !matchMedia("(prefers-reduced-motion: reduce)").matches) v.spin(-dt * 0.012);
+    else if (s.settings.autoRotate && !v.used && !v.flat && v.dist > 1.6 && !v.flying && s.selected === null && s.airport === null && t - v.lastInput > 6000 && !this.calm.matches) v.spin(-dt * 0.012);
 
     const wide = v.width > 900;
     v.setShift(wide && (s.selected !== null || s.airport !== null) ? 197 : 0, !wide && (s.selected !== null || s.airport !== null) ? v.height * 0.2 : 0);
@@ -632,9 +721,9 @@ export class Engine {
     // The coastline table is coarse; hand over to the satellite image before that shows.
     const ink = s.settings.imagery === "off" || this.imagery.failing ? 1 : smooth(0.05, 0.22, alt);
     for (const o of this.lines.children) if (o.name) (o as typeof this.sigmetLines & object).material.uniforms.uAlpha.value = (o.name === "coast" ? 0.3 : 0.2) * ink;
-    this.earth.atmosphere.visible = v.morph < 0.99;
 
-    if (t - this.routeAt > 1600 && ref.ready) { this.routeAt = t; this.refreshRoutes(now); }
+    // While a job is under way, the next round of it waits.
+    if (t - this.routeAt > 1600 && ref.ready && (this.routeAt === 0 || !this.jobs.has("routes"))) { this.routeAt = t; this.jobs.set("routes", this.refreshRoutes()); }
     if (t - this.pathAt > 500 && ref.ready) {
       this.pathAt = t;
       if (sel) this.refreshPath(sel, now);
@@ -643,9 +732,15 @@ export class Engine {
     }
     this.imagery.update(v, t);
     this.radar.update(v, t);
+    // Leave out what cannot be seen: the sky behind a globe that fills the window, the globe under sharper pictures, faded clouds.
+    const ground = v.morph === 0 && v.grounded;
+    this.earth.atmosphere.visible = v.morph < 0.99 && !ground;
+    this.earth.stars.visible = v.morph < 0.99 && !ground;
+    this.earth.mesh.visible = !(ground && this.imagery.enabled && this.imagery.covers);
+    this.earth.clouds.visible = l.clouds && alt > 0.051;
     this.renderer.render(this.scene, v.camera);
 
-    if (this.pointer.over && this.frames % 3 === 0 && !v.flying) this.updateHover();
+    if (this.pointer.over && t - this.hoverAt > 90 && !v.flying && !v.held) { this.hoverAt = t; this.updateHover(); }
     this.overlay.draw({
       view: v, layer: this.layer, planes: this.planes, now, t, selected: sel, hover: this.hover, hoverAirport: this.hoverAirport,
       selectedAirport: s.airport === null ? null : ref.airports[s.airport],
@@ -655,6 +750,8 @@ export class Engine {
 
     this.frames++;
     if (t - this.statAt > 1000) this.stats(t);
+    this.work(2);
+    this.worked = performance.now() - began;
   };
 
   private reservedAt = 0;
@@ -676,28 +773,12 @@ export class Engine {
   }
 
   private stats(t: number) {
-    const v = this.view;
-    let visible = 0;
-    const near = v.radius() * 1.1 + 0.02;
-    if (get().layers.aircraft)
-      for (const p of this.planes.values()) {
-        if (p.slot < 0 || !this.layer.isVisible(p) || Math.abs(p.lat * DEG - v.lat) > near) continue;
-        const s = v.project(p.lon * DEG, p.lat * DEG, 0, this.scr);
-        if (s.visible && s.x > 0 && s.y > 0 && s.x < v.width && s.y < v.height) visible++;
-      }
-    const { layers: l } = get();
-    const min = !l.airports && !l.majorAirports ? 9 : !l.airports || v.altitude > 0.5 ? 3 : v.altitude > 0.12 ? 2 : 1;
-    let airports = 0;
-    for (const a of ref.airports) {
-      if (a.size < min) break;
-      const s = v.project(a.lon * DEG, a.lat * DEG, 0, this.scr);
-      if (s.visible && s.x > 0 && s.y > 0 && s.x < v.width && s.y < v.height) airports++;
-    }
-    const fps = (this.frames * 1000) / Math.max(1, t - this.fpsAt);
+    const v = this.view, fps = (this.frames * 1000) / Math.max(1, t - this.fpsAt);
     this.frames = 0;
     this.fpsAt = t;
     this.statAt = t;
-    set({ visible, airportsShown: airports, fps: Math.round(fps) });
+    set({ fps: Math.round(fps) });
+    if (!this.jobs.has("count")) this.jobs.set("count", this.count());
     if (get().settings.imagery !== "off") {
       const info = this.imagery.failing ? "Imagery server unreachable: using the built-in texture" : "";
       if (get().info.imagery !== info) setInfo({ imagery: info });
@@ -705,12 +786,28 @@ export class Engine {
     const rad = this.imagery.enabled && this.radar.enabled && this.radar.failing ? "Radar unreachable" : "";
     if (rad && get().info.radar !== rad) setInfo({ radar: rad });
 
-    // Trade resolution for smoothness on slower machines, once it is clearly needed.
-    if (get().settings.quality === "auto" && document.visibilityState === "visible") {
-      if (fps < 38) this.slowSince ||= t; else this.slowSince = 0;
-      if (this.slowSince && t - this.slowSince > 4000 && this.quality > 0.45) { this.quality *= 0.8; this.slowSince = 0; this.resize(); }
-    }
     const active = !get().playback.on && document.visibilityState === "visible" && v.altitude < 1.4;
     this.link.setView(v.lat / DEG, v.lon / DEG, Math.min(4000, v.radius() * EARTH_NM), active);
+  }
+
+  /** How much is on screen. */
+  private *count(): Generator<undefined, void> {
+    const v = this.view, at: Screen = { x: 0, y: 0, depth: 0, visible: false };
+    const seen = (lon: number, lat: number) => { const s = v.project(lon * DEG, lat * DEG, 0, at); return s.visible && s.x > 0 && s.y > 0 && s.x < v.width && s.y < v.height; };
+    let visible = 0, airports = 0, n = 0;
+    const near = v.radius() * 1.1 + 0.02;
+    if (get().layers.aircraft)
+      for (const p of this.planes.values()) {
+        if (++n % 200 === 0) yield;
+        if (p.slot >= 0 && this.layer.isVisible(p) && Math.abs(p.lat * DEG - v.lat) <= near && seen(p.lon, p.lat)) visible++;
+      }
+    const { layers: l } = get();
+    const min = !l.airports && !l.majorAirports ? 9 : !l.airports || v.altitude > 0.5 ? 3 : v.altitude > 0.12 ? 2 : 1;
+    for (const a of ref.airports) {
+      if (a.size < min) break;
+      if (++n % 200 === 0) yield;
+      if (Math.abs(a.lat * DEG - v.lat) <= near && seen(a.lon, a.lat)) airports++;
+    }
+    if (get().visible !== visible || get().airportsShown !== airports) set({ visible, airportsShown: airports });
   }
 }

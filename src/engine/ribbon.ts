@@ -3,7 +3,7 @@ import { DEG, interpolate, wrapPi } from "../../shared/geo.ts";
 import { GEO, shared } from "./glsl.ts";
 import { categoryColors } from "./palette.ts";
 
-const SEG = 44;
+const SEG = 32;
 
 /** Screen-space widening of a curve given its previous and next points. */
 const WIDEN = /* glsl */ `
@@ -79,11 +79,11 @@ void main() {
   float w = 2.0 * asin(min(1.0, length(ub - ua) * 0.5));
   float t = position.x, e = 1.0 / ${SEG.toFixed(1)};
   float cruise = 0.00172 * uAltK;
-  float t0 = max(0.0, t - e), t1 = min(1.0, t + e);
+  /* The direction comes from the next point, or at the far end from the one before. */
+  float t1 = t > 1.0 - 0.5 * e ? t - e : t + e;
   vec3 p = along(ua, ub, w, aEnds.x, t, cruise * profile(mix(aInfo.x, aInfo.y, t), aInfo.z));
-  vec3 q0 = along(ua, ub, w, aEnds.x, t0, cruise * profile(mix(aInfo.x, aInfo.y, t0), aInfo.z));
   vec3 q1 = along(ua, ub, w, aEnds.x, t1, cruise * profile(mix(aInfo.x, aInfo.y, t1), aInfo.z));
-  gl_Position = widen(q0, p, q1, position.y, uWidth + 1.0);
+  gl_Position = t1 > t ? widen(p, p, q1, position.y, uWidth + 1.0) : widen(q1, p, p, position.y, uWidth + 1.0);
   vSide = position.y; vS = mix(aInfo.x, aInfo.y, t); vKm = aInfo.z;
   vCol = uCatCol[cat];
   vFlown = step(8.0, info);
@@ -120,7 +120,7 @@ void main() {
   }
   end() {
     this.mesh.geometry.instanceCount = this.count;
-    this.a.needsUpdate = this.b.needsUpdate = true;
+    for (const x of [this.a, this.b]) { x.clearUpdateRanges(); x.addUpdateRange(0, this.count * 4); x.needsUpdate = true; }
   }
 }
 

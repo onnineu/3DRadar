@@ -10,6 +10,7 @@ interface Label { kind: "plane" | "airport"; plane?: Plane; airport?: Airport }
 
 const SANS = '"B612", sans-serif';
 const MONO = '"B612 Mono", monospace';
+const BOLD = `700 13px ${SANS}`, NAME = `400 11px ${SANS}`, PLAIN = `400 10.5px ${SANS}`, DATA = `400 10px ${MONO}`;
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -21,12 +22,22 @@ export class Overlay {
   private scr: Screen = { x: 0, y: 0, depth: 0, visible: false };
   clusters: (Cluster & { x: number; y: number; r: number; on: boolean })[] = [];
   private clusterAt = 0;
+  private size = "";
+  private dpr = 1;
+  /** Ready-made labels. Outlined text is slow to draw afresh in every frame. */
+  private prints = new Map<string, { image: HTMLCanvasElement; w: number; h: number }>();
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
+    document.fonts?.addEventListener("loadingdone", () => this.prints.clear());
   }
 
   resize(w: number, h: number, dpr: number) {
+    const size = `${w}x${h}@${dpr}`;
+    if (size === this.size) return;
+    this.size = size;
+    this.dpr = dpr;
+    this.prints.clear();
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -121,21 +132,34 @@ export class Overlay {
       c.beginPath(); c.arc(p.x, p.y, 5 + k * 15, 0, 7); c.stroke();
       c.globalAlpha = alpha;
     }
-    c.font = `${strong ? 700 : 400} ${strong ? 13 : 10.5}px ${SANS}`;
-    c.textAlign = "left";
-    this.text(airportCode(a), p.x + (strong ? 13 : 7), p.y, strong ? "#ffd9b0" : a.size === 3 ? "#cfe9ff" : "#8fb0cf");
-    if (strong) { c.font = `400 10.5px ${SANS}`; this.text(a.city || a.name, p.x + 13, p.y + 14, "#c9b7a4"); }
+    this.text(strong ? BOLD : PLAIN, airportCode(a), p.x + (strong ? 13 : 7), p.y, strong ? "#ffd9b0" : a.size === 3 ? "#cfe9ff" : "#8fb0cf");
+    if (strong) { this.text(PLAIN, a.city || a.name, p.x + 13, p.y + 14, "#c9b7a4"); }
     c.globalAlpha = 1;
   }
 
-  private text(s: string, x: number, y: number, color: string) {
-    const c = this.ctx;
-    c.lineJoin = "round";
-    c.lineWidth = 3;
-    c.strokeStyle = "rgba(1,6,16,.82)";
-    c.strokeText(s, x, y);
-    c.fillStyle = color;
-    c.fillText(s, x, y);
+  private text(font: string, s: string, x: number, y: number, color: string) {
+    const key = font + color + s;
+    let p = this.prints.get(key);
+    if (!p) {
+      this.ctx.font = font;
+      const w = Math.ceil(this.ctx.measureText(s).width) + 8, h = 22, image = document.createElement("canvas");
+      image.width = Math.ceil(w * this.dpr);
+      image.height = Math.ceil(h * this.dpr);
+      const c = image.getContext("2d")!;
+      c.scale(this.dpr, this.dpr);
+      c.font = font;
+      c.textBaseline = "middle";
+      c.lineJoin = "round";
+      c.lineWidth = 3;
+      c.strokeStyle = "rgba(1,6,16,.82)";
+      c.strokeText(s, 4, h / 2);
+      c.fillStyle = color;
+      c.fillText(s, 4, h / 2);
+      if (this.prints.size > 700) for (const old of [...this.prints.keys()].slice(0, 200)) this.prints.delete(old);
+      this.prints.set(key, (p = { image, w: image.width / this.dpr, h: image.height / this.dpr }));
+    }
+    // On whole pixels the letters stay sharp.
+    this.ctx.drawImage(p.image, Math.round((x - 4) * this.dpr) / this.dpr, Math.round((y - 11) * this.dpr) / this.dpr, p.w, p.h);
   }
 
   private plane(o: { view: View; layer: AircraftLayer; now: number }, p: Plane, strong: boolean) {
@@ -144,14 +168,11 @@ export class Overlay {
     if (!s.visible) return;
     const c = this.ctx;
     const x = s.x + 13, detail = strong || o.view.altitude < 0.09;
-    c.textAlign = "left";
     c.globalAlpha = strong ? 1 : 0.92;
-    c.font = `${strong ? 700 : 400} ${strong ? 13 : 11}px ${SANS}`;
-    this.text(p.callsign || p.reg || "No callsign", x, s.y - (detail ? 5 : 0), strong ? "#fff" : CATEGORY_HEX[p.category]);
+    this.text(strong ? BOLD : NAME, p.callsign || p.reg || "No callsign", x, s.y - (detail ? 5 : 0), strong ? "#fff" : CATEGORY_HEX[p.category]);
     if (detail) {
-      c.font = `400 10px ${MONO}`;
-      this.text(strong ? this.route(p) : this.levels(p), x, s.y + 8, "#a9c3dc");
-      if (strong) this.text(`${p.type || "type unknown"}  ${this.levels(p)}`, x, s.y + 21, "#a9c3dc");
+      this.text(DATA, strong ? this.route(p) : this.levels(p), x, s.y + 8, "#a9c3dc");
+      if (strong) this.text(DATA, `${p.type || "type unknown"}  ${this.levels(p)}`, x, s.y + 21, "#a9c3dc");
     }
     c.globalAlpha = 1;
   }
@@ -180,11 +201,8 @@ export class Overlay {
       c.lineTo(s.x + sx * (r - k), s.y + sy * r);
     }
     c.stroke();
-    c.textAlign = "left";
-    c.font = `700 13px ${SANS}`;
-    this.text(p.callsign || p.reg || "No callsign", s.x + r + 8, s.y - 8, "#fff");
-    c.font = `400 10.5px ${MONO}`;
-    this.text(this.levels(p), s.x + r + 8, s.y + 8, "#ffcf9e");
+    this.text(BOLD, p.callsign || p.reg || "No callsign", s.x + r + 8, s.y - 8, "#fff");
+    this.text(DATA, this.levels(p), s.x + r + 8, s.y + 8, "#ffcf9e");
   }
 
   /** Density badges for the zoomed-out view. */
@@ -213,12 +231,12 @@ export class Overlay {
 
   private compute(o: { layer: AircraftLayer; planes: Map<number, Plane> }) {
     const cell = 13;
-    const bins = new Map<string, { n: number; x: number; y: number; z: number }>();
+    const bins = new Map<number, { n: number; x: number; y: number; z: number }>();
     for (const p of o.planes.values()) {
       if (!o.layer.isVisible(p)) continue;
       const row = Math.floor((p.lat + 90) / cell);
       const cols = Math.max(1, Math.round((360 / cell) * Math.cos(((row + 0.5) * cell - 90) * DEG)));
-      const key = `${row}:${Math.floor(((p.lon + 180) / 360) * cols) % cols}`;
+      const key = row * 1000 + (Math.floor(((p.lon + 180) / 360) * cols) % cols);
       let b = bins.get(key);
       if (!b) bins.set(key, (b = { n: 0, x: 0, y: 0, z: 0 }));
       const cl = Math.cos(p.lat * DEG);

@@ -1,6 +1,7 @@
 import { decodeFrame, type HistoryIndex, type Identity, type Position } from "../../shared/protocol.ts";
 import { get, set, setPlayback } from "../state.ts";
 import { api } from "./api.ts";
+import { breathe } from "./breathe.ts";
 import { RECORDING } from "./edition.ts";
 
 export interface Snapshot { time: number; positions: Map<number, Position>; identity: (icao: number) => Identity | undefined }
@@ -51,6 +52,7 @@ export class Player {
           for (const d of frame.identities) { const l = ids.get(d.icao); if (l) l.push({ i, d }); else ids.set(d.icao, [{ i, d }]); }
           frames.push({ time: frame.time, positions: new Map(frame.positions.map((p) => [p.icao, p])), identity: (icao) => ids.get(icao)?.findLast((e) => e.i <= i)?.d });
           o += bytes;
+          await breathe();
         }
         return { id, frames };
       });

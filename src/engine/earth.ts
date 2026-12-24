@@ -126,7 +126,7 @@ export class Earth {
     const one = () => { if (--left === 0) ready(); };
     const day = loadTexture(file("textures/earth-day.jpg"), one);
     this.surface = { uNight: { value: loadTexture(file("textures/earth-night.jpg"), one) }, uSurface: { value: loadTexture(file("textures/earth-surface.jpg"), one) }, uExposure: { value: 1 } };
-    const grid = relativeGrid(288, 144);
+    const grid = relativeGrid(216, 108);
 
     this.mesh = new Mesh(
       grid,
@@ -150,7 +150,7 @@ void main() {
 
     this.cloudTex = { value: loadTexture(file("textures/clouds-static.jpg")) };
     this.clouds = new Mesh(
-      grid,
+      relativeGrid(144, 72),
       new ShaderMaterial({
         glslVersion: GLSL3, depthTest: false, depthWrite: false, transparent: true, blending: NormalBlending,
         uniforms: { ...shared, uClouds: this.cloudTex, uHeight: { value: 0.0035 }, uAlpha: { value: 1 }, uInfrared: this.infrared },
@@ -171,7 +171,7 @@ void main() {
     // The live mosaic is infrared: cold ground is as bright as cloud. Keep only what stands out from its
     // surroundings, and nothing past the edge of what the geostationary satellites see.
     float w = 0.012;
-    float mean = 0.25 * (textureLod(uClouds, uv + vec2(w, w), 6.0).r + textureLod(uClouds, uv + vec2(-w, w), 6.0).r + textureLod(uClouds, uv + vec2(w, -w), 6.0).r + textureLod(uClouds, uv - vec2(w), 6.0).r);
+    float mean = 0.5 * (textureLod(uClouds, uv + vec2(w, w), 6.4).r + textureLod(uClouds, uv - vec2(w), 6.4).r);
     a = smoothstep(0.12, 0.62, c - 0.78 * mean) * smoothstep(0.35, 0.80, c) * (1.0 - smoothstep(1.047, 1.257, abs(vLL.y)));
   }
   vec3 col = mix(vec3(0.10, 0.16, 0.27), vec3(0.80, 0.88, 0.97), lit) * (1.0 - 0.35 * max(0.0, shadowed - c));

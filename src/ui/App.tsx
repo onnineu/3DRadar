@@ -5,7 +5,7 @@ import { loadReference } from "../net/reference.ts";
 import { api } from "../net/api.ts";
 import { RECORDING } from "../net/edition.ts";
 import { preload } from "../net/recording.ts";
-import { set, setInfo, useApp } from "../state.ts";
+import { set, setInfo, useApp, useParts, usePast } from "../state.ts";
 import { Brand, LayersPanel, Notice, SettingsPanel, Stats, ViewControls } from "./Hud.tsx";
 import { AircraftPanel, AirportPanel } from "./Panel.tsx";
 import { Search } from "./Search.tsx";
@@ -16,7 +16,7 @@ export function App() {
   const gl = useRef<HTMLCanvasElement>(null), over = useRef<HTMLCanvasElement>(null);
   const [failure, setFailure] = useState("");
   const [up, setUp] = useState(false);
-  const { panel, selected, airport, booted, following, playback } = useApp();
+  const { panel, selected, airport, booted, following } = useParts("panel", "selected", "airport", "booted", "following"), past = usePast();
 
   useEffect(() => {
     let e: Engine;
@@ -39,7 +39,7 @@ export function App() {
   useWeather(up);
 
   return (
-    <div className={`app${selected !== null || airport !== null ? " with-detail" : ""}${following ? " following" : ""}${playback.on ? " past" : ""}`}>
+    <div className={`app${selected !== null || airport !== null ? " with-detail" : ""}${following ? " following" : ""}${past ? " past" : ""}`}>
       <canvas ref={gl} aria-label={`Interactive globe with ${RECORDING ? "recorded" : "live"} aircraft`} />
       <canvas ref={over} className="over" aria-hidden="true" />
       <div className="shade" aria-hidden="true" />

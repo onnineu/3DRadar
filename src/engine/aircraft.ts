@@ -201,7 +201,7 @@ export class AircraftLayer {
 
   commit() {
     this.mesh.geometry.instanceCount = this.high;
-    this.pos.needsUpdate = this.vel.needsUpdate = this.blend.needsUpdate = this.look.needsUpdate = true;
+    for (const a of [this.pos, this.vel, this.blend, this.look]) { a.clearUpdateRanges(); a.addUpdateRange(0, this.high * 4); a.needsUpdate = true; }
   }
 
   /** Where an aircraft is drawn at `now`. Must match the vertex shader. Radians. */

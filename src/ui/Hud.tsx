@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CATEGORY_LABEL } from "../../shared/protocol.ts";
 import { ALTITUDE_HEX, CATEGORY_HEX } from "../engine/palette.ts";
 import { RECORDING } from "../net/edition.ts";
-import { set, setLayer, setSetting, useApp, type Layers } from "../state.ts";
+import { set, setLayer, setSetting, useApp, type Layers, useParts, usePast } from "../state.ts";
 import { Icon, IconButton, Toggle, ago, engine, fmt, useTick, utc } from "./bits.tsx";
 
 /** "24 Dec 2026, 20:31 to 21:40 UTC" */
@@ -10,10 +10,10 @@ const spanOf = (times: number[]) => `${new Date(times[0]).toLocaleDateString("en
 
 /** Overall health of what is on screen, in plain words. */
 function useHealth(): { tone: "ok" | "warn" | "bad"; label: string; detail: string } {
-  const { link, status, playback, closed, recording } = useApp();
+  const { link, status, closed, recording } = useParts("link", "status", "closed", "recording"), past = usePast();
   useTick(1000);
   if (RECORDING) return { tone: "warn", label: "Recording", detail: recording ? spanOf(recording.times) : "" };
-  if (playback.on) return { tone: "warn", label: "Playback", detail: "Showing recorded positions, not live traffic" };
+  if (past) return { tone: "warn", label: "Playback", detail: "Showing recorded positions, not live traffic" };
   if (closed) return { tone: "bad", label: "Closed", detail: "This month's viewing hours are used up" };
   if (link.state === "connecting") return { tone: "warn", label: "Connecting", detail: "Opening the live feed" };
   if (link.state === "lost") return { tone: "bad", label: "Connection lost", detail: "Reconnecting. Positions on screen are ageing" };
@@ -27,15 +27,15 @@ function useHealth(): { tone: "ok" | "warn" | "bad"; label: string; detail: stri
 }
 
 export function Brand() {
-  const status = useApp((s) => s.status), playback = useApp((s) => s.playback);
+  const status = useApp((s) => s.status), past = usePast(), recorded = useApp((s) => s.playback.count);
   const [open, setOpen] = useState(false);
   const h = useHealth();
-  const count = playback.on ? playback.count : (status?.tracked ?? 0);
+  const count = past ? recorded : (status?.tracked ?? 0);
   return (
     <header className="brand">
       <h1><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><circle cx="20" cy="20" r="15" /><ellipse cx="20" cy="20" rx="6.4" ry="15" /><path d="M5 20h30" /><path className="arc" d="M3 29C12 34 30 28 36 8" /><path className="tip" d="m36 3 2.8 7.6-5.7-1.2z" /></svg>
         <span>Flight Radar <b>3D</b></span></h1>
-      <p className="count"><strong>{count ? fmt(count) : "\u2014"}</strong> {playback.on ? "aircraft in this recording" : "aircraft tracked now"}</p>
+      <p className="count"><strong>{count ? fmt(count) : "\u2014"}</strong> {past ? "aircraft in this recording" : "aircraft tracked now"}</p>
       <button type="button" className={`health ${h.tone}`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <i /><b>{h.label}</b><span>{h.detail}</span><Icon name="chevron" size={14} />
       </button>
@@ -108,22 +108,21 @@ function Sources() {
 }
 
 export function Stats() {
-  const { visible, airportsShown, routesShown, status, playback, settings } = useApp();
+  const { visible, airportsShown, routesShown, status, settings } = useParts("visible", "airportsShown", "routesShown", "status", "settings"), past = usePast(), recorded = useApp((s) => s.playback.count);
   const [open, setOpen] = useState(innerWidth > 1100);
   useTick(1000);
   const counts = [0, 0, 0, 0, 0, 0];
   if (open && engineReady()) for (const p of engine().planes.values()) counts[p.category]++;
   const layers = useApp((s) => s.layers);
   const keys: (keyof Layers)[] = ["commercial", "cargo", "private", "helicopter", "military", "other"];
-  const updated = playback.on ? playback.time : status?.lastUpdate;
   return (
     <section className={`stats${open ? "" : " shut"}`} aria-label="Global statistics">
       <dl>
         <div><dt>In view</dt><dd>{fmt(visible)}</dd></div>
-        <div><dt>{playback.on ? "In recording" : "Tracked by sources"}</dt><dd>{fmt(playback.on ? playback.count : (status?.tracked ?? 0))}</dd></div>
+        <div><dt>{past ? "In recording" : "Tracked by sources"}</dt><dd>{fmt(past ? recorded : (status?.tracked ?? 0))}</dd></div>
         <div><dt>Airports shown</dt><dd>{fmt(airportsShown)}</dd></div>
         <div><dt>Routes drawn</dt><dd>{fmt(routesShown)}</dd></div>
-        <div><dt>{playback.on ? "Recorded at" : "Last update"}</dt><dd>{updated ? `${utc(updated, true)} UTC` : "None yet"}</dd></div>
+        <Clock />
       </dl>
       {settings.colorBy === "category" ? (
         <ul>
@@ -137,6 +136,11 @@ export function Stats() {
       <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide statistics" : "Statistics"}</button>
     </section>
   );
+}
+/** On its own, as a recording's clock moves several times a second. */
+function Clock() {
+  const at = useApp((s) => (s.playback.on ? s.playback.time : s.status?.lastUpdate));
+  return <div><dt>{usePast() ? "Recorded at" : "Last update"}</dt><dd>{at ? `${utc(at, true)} UTC` : "None yet"}</dd></div>;
 }
 const engineReady = () => { try { return Boolean(engine()?.planes); } catch { return false; } };
 
@@ -154,7 +158,7 @@ export function ViewControls() {
 }
 
 export function LayersPanel() {
-  const { layers: l, info } = useApp();
+  const { layers: l, info } = useParts("layers", "info");
   const t = (k: keyof Layers, label: string, swatch?: string, note?: string, disabled?: boolean) => <Toggle key={k} label={label} on={l[k]} swatch={swatch} note={note} disabled={disabled} onChange={(v) => setLayer(k, v)} />;
   return (
     <Drawer title="Map layers">
@@ -186,7 +190,7 @@ export function LayersPanel() {
 }
 
 export function SettingsPanel() {
-  const { settings: s, info, fps } = useApp();
+  const { settings: s, info, fps } = useParts("settings", "info", "fps");
   return (
     <Drawer title="Settings">
       <Choice label="Units" value={s.units} options={[["aviation", "ft, kt, NM"], ["metric", "m, km/h, km"]]} onChange={(v) => setSetting("units", v)} />
@@ -198,8 +202,8 @@ export function SettingsPanel() {
       <label className="range">Earth brightness<input type="range" min="0.6" max="1.6" step="0.05" value={s.brightness} onChange={(e) => setSetting("brightness", +e.target.value)} /></label>
       <Toggle label="Aircraft labels when zoomed in" on={s.labels} onChange={(v) => setSetting("labels", v)} />
       <Toggle label="Cluster counts when zoomed out" on={s.clusters} onChange={(v) => setSetting("clusters", v)} />
-      <Toggle label="Drift slowly when idle" on={s.autoRotate} onChange={(v) => setSetting("autoRotate", v)} />
-      <p className="fine">Rendering at {fps} frames per second. Drag to rotate, scroll to zoom, right-drag to tilt. Press / to search, H for the global view.</p>
+      <Toggle label="Turn slowly until first touched" on={s.autoRotate} onChange={(v) => setSetting("autoRotate", v)} />
+      <p className="fine">Rendering at {fps} frames per second. Drag to turn the globe; let go while moving and it spins on. Scroll or pinch to zoom, double-click to go closer. Tilt and turn by dragging with the right button, or with two fingers. Press / to search, H for the global view.</p>
       <h3>Data</h3>
       <p className="fine">Positions: {RECORDING ? "adsb.lol (ODbL 1.0)" : "OpenSky Network, adsb.lol (ODbL 1.0, recordings included), airplanes.live, adsb.fi"}. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble{RECORDING ? "" : "; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020"}; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, contains modified EUMETSAT data. Weather: aviationweather.gov{RECORDING ? "" : ", RainViewer"}. Not for navigation.</p>
     </Drawer>
@@ -228,9 +232,9 @@ function Drawer({ title, children }: { title: string; children: React.ReactNode 
 
 /** Full-width message for states where the globe alone would be misleading. */
 export function Notice() {
-  const { status, link, playback, booted, closed } = useApp();
+  const { status, link, booted, closed } = useParts("status", "link", "booted", "closed"), past = usePast();
   useTick(1000);
-  if (!booted || playback.on) return null;
+  if (!booted || past) return null;
   if (closed) return <div className="notice bad" role="status"><b>Live viewing is closed until {new Date(closed.until).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}</b><span>This free site can be open for {closed.hours} hours in any 31 days, and they are used up. Aircraft still on screen are at their last known positions.</span></div>;
   if (link.state === "lost" && link.attempts > 2) return <div className="notice bad" role="status"><b>Lost contact with the server</b><span>Trying again automatically. Aircraft on screen are at their last known positions.</span></div>;
   if (!status || status.tracked) return null;

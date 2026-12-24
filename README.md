@@ -81,8 +81,9 @@ The current state of each network, and any limit reached, is shown when you clic
 
 | | |
 |---|---|
-| Rotate, zoom | Drag, scroll. On touch: one finger, pinch |
-| Tilt and turn | Right-drag or Shift-drag. On touch: two fingers |
+| Turn the globe | Drag: the place you take hold of stays under the cursor. Let go while moving and it spins on; click to stop it. Arrow keys work too |
+| Zoom | Scroll, pinch or double-click towards a place. On touch also: tap twice and drag |
+| Tilt and turn | Right-drag, middle-drag or Shift-drag, around the place under the cursor. On touch: two fingers up or down, or twist |
 | Select | Click an aircraft, an airport or a route |
 | Search | `/`, then a flight number, callsign, airline, registration, model, airport name or code |
 | Global view, north up, deselect | `H`, `N`, `Esc` |

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import type { RecordingIndex } from "../shared/recording.ts";
 import { RECORDING } from "./net/edition.ts";
 import type { AircraftDetail, ClosedMessage, HistoryIndex, StatusMessage, TrackResponse } from "../shared/protocol.ts";
@@ -79,6 +80,11 @@ export const useApp = create<State>(() => ({
   panel: null,
   booted: false,
 }));
+
+/** Some of the state. The component is drawn again only when one of these changes. */
+export const useParts = <K extends keyof State>(...keys: K[]): Pick<State, K> => useApp(useShallow((s) => Object.fromEntries(keys.map((k) => [k, s[k]])) as Pick<State, K>));
+/** Whether a recording is being shown, without following its clock. */
+export const usePast = () => useApp((s) => s.playback.on);
 
 export const set = useApp.setState;
 export const get = useApp.getState;

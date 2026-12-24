@@ -6,6 +6,8 @@ import { GEO, shared } from "./glsl.ts";
 import type { View } from "./view.ts";
 
 const N = 16; // grid cells per tile edge
+/** Tiles reach this many cells over their edges, so that no gap opens between a coarse one and a fine one. */
+const LAP = 0.008;
 
 interface Tile {
   key: string;
@@ -18,6 +20,8 @@ interface Tile {
   shownAt: number;
   usedAt: number;
   retryAt: number;
+  /** Sharper pictures on top hide all of this one that is on screen. */
+  under: boolean;
 }
 
 const latOf = (y: number, z: number) => Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z)));
@@ -28,19 +32,36 @@ uniform float uWest; uniform float uSpan; uniform float uRows[${N + 1}]; uniform
 out vec2 vT; out vec2 vLL; out vec3 vUp; out vec3 vPos;
 void main() {
   int row = int(position.y + 0.5);
-  float dlon = uWest + position.x / float(${N}) * uSpan;
+  vec2 cell = position.xy + (step(${N - 0.5}, position.xy) - step(position.xy, vec2(0.5))) * ${LAP};
+  float dlon = uWest + cell.x / float(${N}) * uSpan;
   float dlat = uRows[row], lat = uCenter.y + dlat, cl = cos(lat);
   float s = sin(dlon * 0.5); s = 2.0 * s * s;
   float d = sin(dlat * 0.5);
   vec3 g = vec3(cl * sin(dlon), sin(dlat) + s * uSC.x * cl, -2.0 * d * d - s * uSC.y * cl);
   vUp = g + vec3(0.0, 0.0, 1.0);
   g += uHeight * vUp;
-  if (uMorph > 0.0) g = mix(g, vec3(dlon * uFlatK, (uMerc.x + position.y / float(${N}) * uMerc.y) * uFlatK, uHeight), uMorph);
-  vT = position.xy / float(${N});
+  if (uMorph > 0.0) g = mix(g, vec3(dlon * uFlatK, (uMerc.x + cell.y / float(${N}) * uMerc.y) * uFlatK, uHeight), uMorph);
+  vT = vec2(position.x, float(${N}) - position.y) / float(${N}); /* pictures start at the top */
   vLL = vec2(dlon, lat);
   vPos = g;
   gl_Position = projectionMatrix * viewMatrix * vec4(g, 1.0);
 }`;
+
+/** Loads and unpacks a picture away from the main thread where the browser can, so that the globe does not stutter. */
+async function load(src: string): Promise<HTMLImageElement | ImageBitmap> {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.src = await picture(src);
+  try {
+    await img.decode();
+    return await createImageBitmap(img, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  } catch {
+    if (img.complete && img.naturalWidth) return img;
+    throw new Error("no picture");
+  } finally {
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  }
+}
 
 /** Quadtree of Web-Mercator imagery draped on the globe (or the unrolled map). */
 export class TileLayer {
@@ -49,6 +70,11 @@ export class TileLayer {
   /** Set when the imagery source cannot be reached, so the UI can say so. */
   failing = false;
   loaded = 0;
+  /** The pictures hide everything beneath them on screen. */
+  covers = false;
+  private polar = false;
+  private born = 0;
+  private spare: Mesh<BufferGeometry, ShaderMaterial>[] = [];
   private tiles = new Map<string, Tile>();
   private queue: Tile[] = [];
   private active = 0;
@@ -104,22 +130,25 @@ void main() {
 
   private drop(t: Tile) {
     t.texture?.dispose();
-    if (t.mesh) { this.group.remove(t.mesh); t.mesh.material.dispose(); }
+    if (t.mesh) { t.mesh.visible = false; t.mesh.material.uniforms.uTex.value = null; this.spare.push(t.mesh); }
     t.mesh = null;
     t.texture = null;
   }
 
   update(view: View, now: number) {
     this.group.visible = this.enabled;
+    this.covers = this.polar = false;
+    this.born = 0;
     if (!this.enabled) return;
     for (const t of this.tiles.values()) if (t.mesh) t.mesh.visible = false;
     const want: Tile[] = [];
     // Base texture is sharp enough from far away; only stream when it would look soft.
-    if (this.opt.overlay || view.altitude < (this.opt.from ?? 2.2)) this.visit(view, 0, 0, 0, want, now);
+    if (this.opt.overlay || view.altitude < (this.opt.from ?? 2.2)) this.covers = this.visit(view, 0, 0, 0, want, now) && !this.polar && Math.abs(view.lat) < 1.48;
     want.sort((a, b) => a.z - b.z);
     this.queue = [];
     for (const t of want) {
       t.usedAt = now;
+      if (t.under) continue;
       if (t.state === "ready") this.place(view, t, now);
       else if (t.state === "loading" && !t.texture && t.retryAt === 0) this.queue.push(t);
       else if (t.state === "failed" && now > t.retryAt) { t.state = "loading"; t.retryAt = 0; this.queue.push(t); }
@@ -129,7 +158,8 @@ void main() {
     else if (this.tiles.size > 420) this.evict(now);
   }
 
-  private visit(view: View, z: number, x: number, y: number, want: Tile[], now: number) {
+  /** Collects the pictures to draw. True when none of this square is left uncovered on screen. */
+  private visit(view: View, z: number, x: number, y: number, want: Tile[], now: number): boolean {
     const n = 2 ** z;
     const west = (x / n) * 2 * Math.PI - Math.PI, span = (2 * Math.PI) / n;
     const north = latOf(y, z), south = latOf(y + 1, z);
@@ -142,30 +172,39 @@ void main() {
     const c = view.camera.position;
     const away = Math.hypot(p[0] - c.x, p[1] - c.y, p[2] - c.z);
     if (z > 1) {
+      if (!this.onScreen(view, west, south, span, north - south, nearLon, nearLat)) return true;
       const flat = view.morph > 0.5;
       const ground = Math.hypot(p[0], p[1], p[2]);
       if (!flat && ground > view.radius() * 1.35 + 0.02 && view.dist < 1.2) {
         const horizon = Math.sqrt(2 * view.dist) * 1.2;
-        if (view.pitch < 0.3 || ground > horizon) return;
+        if (view.pitch < 0.3 || ground > horizon) return true;
       }
-      if (!flat && -p[2] > 1 - 1 / (1 + c.z) + 0.25) return; // past the horizon
-      if (flat && ground > view.radius() * 1.6 * view.flatK / Math.cos(view.lat) + 0.05) return;
-      if (!this.onScreen(view, west, south, span, north - south)) return;
+      if (!flat && -p[2] > 1 - 1 / (1 + c.z) + 0.25) return true; // past the horizon
+      if (flat && ground > view.radius() * 1.6 * view.flatK / Math.cos(view.lat) + 0.05) return true;
     }
+    if (z === this.opt.minZ && (y === 0 || y === n - 1)) this.polar = true; // square maps end short of the poles
     const scale = view.morph > 0.5 ? view.flatK / Math.cos(view.lat) : 1;
     const split = z < this.opt.minZ || (z < this.opt.maxZ && (size * scale) / away > this.opt.detail);
+    let t: Tile | undefined;
     if (z >= this.opt.minZ) {
       const key = `${z}/${x}/${y}`;
-      let t = this.tiles.get(key);
-      if (!t) this.tiles.set(key, (t = { key, z, x, y, state: "loading", texture: null, mesh: null, shownAt: 0, usedAt: now, retryAt: 0 }));
+      t = this.tiles.get(key);
+      if (!t) this.tiles.set(key, (t = { key, z, x, y, state: "loading", texture: null, mesh: null, shownAt: 0, usedAt: now, retryAt: 0, under: false }));
       want.push(t);
     }
-    if (split) for (let i = 0; i < 4; i++) this.visit(view, z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), want, now);
+    let hidden = split;
+    if (split) for (let i = 0; i < 4; i++) hidden = this.visit(view, z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), want, now) && hidden;
+    if (!t) return hidden;
+    t.under = hidden;
+    return hidden || (t.mesh !== null && now - t.shownAt > 400);
   }
 
   private scr = { x: 0, y: 0, depth: 0, visible: false };
-  private onScreen(view: View, west: number, south: number, span: number, tall: number): boolean {
-    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity, behind = 0;
+  private onScreen(view: View, west: number, south: number, span: number, tall: number, nearLon: number, nearLat: number): boolean {
+    // Start from the closest point: the edges of a large square bulge between its corners.
+    const near = view.project(nearLon, nearLat, 0, this.scr);
+    if (near.depth <= 0) return true;
+    let l = near.x, r = near.x, t = near.y, b = near.y, behind = 0;
     for (let i = 0; i <= 2; i++)
       for (let j = 0; j <= 2; j++) {
         const s = view.project(west + (span * i) / 2, south + (tall * j) / 2, 0, this.scr);
@@ -174,36 +213,47 @@ void main() {
       }
     if (behind === 9) return false;
     if (behind) return true;
-    return r > -40 && l < view.width + 40 && b > -40 && t < view.height + 40;
+    return r > -60 && l < view.width + 60 && b > -60 && t < view.height + 60;
   }
 
   private place(view: View, t: Tile, now: number) {
     if (!t.mesh) {
-      t.mesh = new Mesh(
-        this.grid,
-        new ShaderMaterial({
-          glslVersion: GLSL3, depthTest: false, depthWrite: false, transparent: true, blending: NormalBlending, vertexShader: VS, fragmentShader: this.fragment,
-          uniforms: {
-            ...shared, ...(this.opt.overlay ? {} : this.opt.surface),
-            uTex: { value: t.texture }, uFade: { value: 0 }, uWest: { value: 0 }, uSpan: { value: (2 * Math.PI) / 2 ** t.z }, uRows: { value: new Float32Array(N + 1) }, uMerc: { value: [0, 0] }, uHeight: { value: 0 },
-          },
-        }),
-      );
-      t.mesh.frustumCulled = false;
+      // A new picture has to be copied to the graphics card: spread them over frames.
+      if (this.born >= (this.opt.keep ? 1 : 3)) return;
+      this.born++;
+      t.mesh = this.spare.pop() ?? this.make();
+      const u = t.mesh.material.uniforms;
+      u.uTex.value = t.texture;
+      u.uSpan.value = (2 * Math.PI) / 2 ** t.z;
       t.mesh.renderOrder = this.opt.order + t.z * 0.01;
       t.shownAt = now;
-      this.group.add(t.mesh);
     }
     const u = t.mesh.material.uniforms;
     const span = u.uSpan.value as number;
     const west = (t.x / 2 ** t.z) * 2 * Math.PI - Math.PI;
     u.uWest.value = wrapPi(west + span / 2 - view.lon) - span / 2;
     const rows = u.uRows.value as Float32Array;
-    for (let j = 0; j <= N; j++) rows[j] = latOf(t.y + 1 - j / N, t.z) - view.lat;
+    for (let j = 0; j <= N; j++) rows[j] = latOf(t.y + 1 - (j === 0 ? -LAP : j === N ? N + LAP : j) / N, t.z) - view.lat;
     const mercS = Math.PI * (1 - (2 * (t.y + 1)) / 2 ** t.z);
     u.uMerc.value = [mercS - shared.uMercY.value, (2 * Math.PI) / 2 ** t.z];
     u.uFade.value = Math.min(1, (now - t.shownAt) / 350);
     t.mesh.visible = true;
+  }
+
+  private make() {
+    const mesh = new Mesh(
+      this.grid,
+      new ShaderMaterial({
+        glslVersion: GLSL3, depthTest: false, depthWrite: false, transparent: true, blending: NormalBlending, vertexShader: VS, fragmentShader: this.fragment,
+        uniforms: {
+          ...shared, ...(this.opt.overlay ? {} : this.opt.surface),
+          uTex: { value: null }, uFade: { value: 0 }, uWest: { value: 0 }, uSpan: { value: 1 }, uRows: { value: new Float32Array(N + 1) }, uMerc: { value: [0, 0] }, uHeight: { value: 0 },
+        },
+      }),
+    );
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    return mesh;
   }
 
   private pump() {
@@ -213,19 +263,16 @@ void main() {
       if (!src) { t.state = "failed"; t.retryAt = performance.now() + 2000; continue; } // nothing published there (yet)
       this.active++;
       t.retryAt = Infinity;
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.decoding = "async";
-      const done = () => { this.active--; };
-      img.onload = () => {
-        done();
-        if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
-        if (this.tiles.get(t.key) !== t) return;
-        const tex = new Texture(img);
+      load(src).then((image) => {
+        this.active--;
+        if (this.tiles.get(t.key) !== t) { if ("close" in image) image.close(); return; }
+        const tex = new Texture(image);
+        tex.flipY = false;
         tex.wrapS = tex.wrapT = ClampToEdgeWrapping;
         tex.minFilter = LinearMipmapLinearFilter;
         tex.magFilter = LinearFilter;
         tex.anisotropy = 8;
+        tex.onUpdate = () => { if ("close" in image) image.close(); };
         tex.needsUpdate = true;
         t.texture = tex;
         t.state = "ready";
@@ -233,15 +280,12 @@ void main() {
         this.loaded++;
         this.errors = 0;
         this.failing = false;
-      };
-      const fail = () => {
-        done();
+      }, () => {
+        this.active--;
         t.state = "failed";
         t.retryAt = performance.now() + 20000;
         if (++this.errors > 5 && this.loaded === 0) this.failing = true;
-      };
-      img.onerror = fail;
-      picture(src).then((s) => { img.src = s; }, fail);
+      });
     }
   }
 

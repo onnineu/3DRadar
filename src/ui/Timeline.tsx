@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RECORDING } from "../net/edition.ts";
-import { setPlayback, useApp } from "../state.ts";
+import { setPlayback, useApp, useParts } from "../state.ts";
 import { IconButton, duration, engine, fmt, useTick, useWidth, utc, utcDay } from "./bits.tsx";
 
 const SPEEDS = [1, 10, 30, 60, 120, 300];
 const WINDOWS = [1, 6, 24];
 
 export function Timeline() {
-  const { history, playback: pb, status, link } = useApp();
+  const { history, playback: pb, status, link } = useParts("history", "playback", "status", "link");
   const flowing = link.state === "open" && status?.lastUpdate != null && Date.now() - status.lastUpdate < 60_000;
   const [el, width] = useWidth<HTMLDivElement>();
   const [hours, setHours] = useState<number | null>(null);

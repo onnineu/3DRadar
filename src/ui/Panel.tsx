@@ -6,7 +6,7 @@ import { CATEGORY_HEX } from "../engine/palette.ts";
 import { airlineOf, airportCode, flightNumber, loadRunways, ref, typeName, type Airport } from "../net/reference.ts";
 import { api } from "../net/api.ts";
 import { RECORDING } from "../net/edition.ts";
-import { get, set, useApp } from "../state.ts";
+import { get, set, useParts, usePast } from "../state.ts";
 import { Field, Icon, IconButton, ago, altitude, climb, distance, duration, engine, fmt, speed, useTick, useWidth, utc } from "./bits.tsx";
 
 const SQUAWKS: Record<string, string> = { "7500": "Unlawful interference", "7600": "Radio failure", "7700": "General emergency" };
@@ -45,20 +45,20 @@ function useDetail(icao: number, callsign: string) {
 
 export function AircraftPanel({ icao }: { icao: number }) {
   useTick(400);
-  const { detail, following, playback, track, trackPending } = useApp();
+  const { detail, following, track, trackPending } = useParts("detail", "following", "track", "trackPending"), past = usePast();
   const p = engine().planes.get(icao);
   const [photo, setPhoto] = useDetail(icao, p?.callsign ?? "");
   if (!p)
     return (
       <Shell title={icaoHex(icao).toUpperCase()} subtitle="Signal lost">
-        <p className="lead">{playback.on ? "This aircraft is not in the recording at this moment." : "No position has been received for a while, so it is no longer on the map. It may have landed or flown out of receiver range."}</p>
+        <p className="lead">{past ? "This aircraft is not in the recording at this moment." : "No position has been received for a while, so it is no longer on the map. It may have landed or flown out of receiver range."}</p>
       </Shell>
     );
   const now = engine().now(), w = engine().whereIs(p), lat = w.lat / DEG, lon = w.lon / DEG;
   const airline = airlineOf(p.callsign), number = flightNumber(p.callsign);
   const o = ref.airports[p.origin], d = ref.airports[p.dest];
   const reg = detail?.icao === icaoHex(icao) ? detail.registry : null;
-  const live = (!playback.on && detail?.live) || null;
+  const live = (!past && detail?.live) || null;
   const flown = o ? distanceKm(o.lat, o.lon, lat, lon) : null, toGo = d ? distanceKm(lat, lon, d.lat, d.lon) : null;
   const air = !(p.flags & FLAG_GROUND);
   const eta = air && toGo !== null && p.gs && p.gs > 120 ? now + (toGo / (p.gs * 1.852)) * 3_600_000 : null;
@@ -91,7 +91,7 @@ export function AircraftPanel({ icao }: { icao: number }) {
         {o && d && <button type="button" onClick={() => engine().showRoute()}><Icon name="route" size={17} />Show route</button>}
       </div>
 
-      <Section title={RECORDING ? "Flight data" : "Live flight data"} note={playback.on ? "Recorded" : age > 90 ? `Delayed, ${ago(age * 1000).replace(" ago", " old")}` : undefined}>
+      <Section title={RECORDING ? "Flight data" : "Live flight data"} note={past ? "Recorded" : age > 90 ? `Delayed, ${ago(age * 1000).replace(" ago", " old")}` : undefined}>
         <Field label={p.flags & FLAG_GEO_ALT ? "Altitude (GPS)" : "Altitude"} {...(air ? v(w.altFt, altitude) : { value: "On the ground" })} />
         <Field label="Ground speed" {...v(p.gs, speed)} />
         <Field label="Track" value={p.track === null ? null : `${String(Math.round(p.track) % 360).padStart(3, "0")}\u00b0`} />
@@ -99,8 +99,8 @@ export function AircraftPanel({ icao }: { icao: number }) {
         <Field label="Latitude" value={`${Math.abs(lat).toFixed(4)}\u00b0 ${lat < 0 ? "S" : "N"}`} />
         <Field label="Longitude" value={`${Math.abs(lon).toFixed(4)}\u00b0 ${lon < 0 ? "W" : "E"}`} />
         <Field label="Squawk" value={p.squawk} />
-        <Field label="Last position" value={playback.on ? `${utc(p.fix, true)} UTC` : ago(age * 1000)} hint="Between fixes the marker moves along the last reported track and speed" />
-        <Field wide label="Position source" value={`${SOURCE_LABEL[p.source]}${p.flags & FLAG_MLAT ? ", multilateration" : ""}${w.coasting ? (playback.on ? ", held at the last one received" : ", held at last estimate") : ""}`} />
+        <Field label="Last position" value={past ? `${utc(p.fix, true)} UTC` : ago(age * 1000)} hint="Between fixes the marker moves along the last reported track and speed" />
+        <Field wide label="Position source" value={`${SOURCE_LABEL[p.source]}${p.flags & FLAG_MLAT ? ", multilateration" : ""}${w.coasting ? (past ? ", held at the last one received" : ", held at last estimate") : ""}`} />
       </Section>
 
       <Altitude track={track} pending={trackPending} now={now} />

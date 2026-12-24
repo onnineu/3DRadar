@@ -1,6 +1,6 @@
 :root {
   --bg: #02060f; --ink: #e6f4ff; --soft: #a9c3dc; --dim: #7793b0; --cyan: #59d8ff; --orange: #ff9d42; --bad: #ff5d6c; --ok: #55e0a5;
-  --line: rgba(120, 190, 255, 0.16); --line-2: rgba(120, 190, 255, 0.34); --panel: rgba(4, 12, 26, 0.76); --lift: rgba(89, 216, 255, 0.08);
+  --line: rgba(120, 190, 255, 0.16); --line-2: rgba(120, 190, 255, 0.34); --panel: rgba(4, 12, 26, 0.9); --lift: rgba(89, 216, 255, 0.08);
   --edge: 22px; --foot: 92px; --side: 372px;
   --head: "Saira Condensed", "Arial Narrow", sans-serif; --mono: "B612 Mono", ui-monospace, monospace; --data: "B612", system-ui, sans-serif;
   color-scheme: dark;
@@ -26,7 +26,7 @@ canvas.over { pointer-events: none; }
 .curtain.gone { opacity: 0; }
 .failure { position: absolute; inset: auto 0; top: 42%; margin: auto; max-width: 460px; padding: 18px 22px; background: var(--panel); border: 1px solid var(--bad); }
 
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; }
 .scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(120, 190, 255, 0.28) transparent; }
 .fine { color: var(--dim); font-size: 12px; line-height: 1.5; text-wrap: pretty; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 9px; background: var(--dim); flex: none; }

@@ -1,6 +1,7 @@
 import { FrameType, SOURCE_LABEL, Source, U16_NONE, encodeFrame, icaoHex, type AircraftDetail, type HistoryIndex, type Identity, type Metar, type Position, type Sigmet, type TrackPoint, type TrackResponse } from "../../shared/protocol.ts";
 import { UNIT, unpack, type AircraftRow, type PositionRow, type RecordingIndex } from "../../shared/recording.ts";
 import { set } from "../state.ts";
+import { breathe } from "./breathe.ts";
 import { file } from "./edition.ts";
 import { ref } from "./reference.ts";
 
@@ -44,7 +45,7 @@ const firstOf = (index: RecordingIndex, k: number) => index.parts.slice(0, k).re
 /** Fetches the rest of the recording one file at a time, so moving along the timeline does not wait. */
 export async function preload() {
   const index = await recordingIndex();
-  for (let k = 0; k < index.parts.length; k++) await part(k).catch(() => {});
+  for (let k = 0; k < index.parts.length; k++) { await part(k).catch(() => {}); await breathe(); }
 }
 
 function positions([icao, , count, ...columns]: PositionRow, times: number[]): (Position | null)[] {
@@ -63,7 +64,9 @@ async function chunk(k: number): Promise<Uint8Array<ArrayBuffer>> {
   const [rows, ids] = await Promise.all([part(k), aircraft()]);
   const first = firstOf(index, k), times = index.times.slice(first, first + index.parts[k]);
   const frames = times.map(() => ({ positions: [] as Position[], identities: [] as Identity[] }));
+  let n = 0;
   for (const r of rows) {
+    if (n++ % 64 === 0) await breathe();
     let shown: AircraftRow | undefined;
     positions(r, times.slice(r[1], r[1] + r[2])).forEach((p, n) => {
       if (!p) return;
@@ -74,7 +77,8 @@ async function chunk(k: number): Promise<Uint8Array<ArrayBuffer>> {
       frames[i].identities.push({ icao: d[0], callsign: d[2], reg: d[3], type: d[4], category: d[5], icon: d[6], origin: d[7] < 0 ? U16_NONE : d[7], dest: d[8] < 0 ? U16_NONE : d[8] });
     });
   }
-  const encoded = frames.map((f, i) => encodeFrame({ type: FrameType.Full, time: times[i], ...f, removed: [] }));
+  const encoded: Uint8Array[] = [];
+  for (const [i, f] of frames.entries()) { encoded.push(encodeFrame({ type: FrameType.Full, time: times[i], ...f, removed: [] })); await breathe(); }
   const out = new Uint8Array(encoded.reduce((s, e) => s + e.length, 0));
   let o = 0;
   for (const e of encoded) { out.set(e, o); o += e.length; }
