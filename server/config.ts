@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-export const ROOT = join(here, "..");
+// Hosts without a file system (Cloudflare) have no module path; nothing there reads from ROOT.
+export const ROOT = import.meta.url ? join(dirname(fileURLToPath(import.meta.url)), "..") : "/";
 
 // Minimal .env support so `npm start` works without extra tooling. Real environment variables win.
 const envFile = join(ROOT, ".env");
@@ -39,5 +39,7 @@ export const config = {
     intervalMs: num("HISTORY_INTERVAL_S", 60) * 1000,
     maxMb: num("HISTORY_MAX_MB", 1500),
   },
+  /** Positions remembered per aircraft for its trail and altitude chart. */
+  trailPoints: num("TRAIL_POINTS", 500),
   tileCache: { dir: process.env.TILE_CACHE_DIR ?? join(ROOT, "data/tile-cache"), maxMb: num("TILE_CACHE_MB", 512) },
 };

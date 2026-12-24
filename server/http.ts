@@ -4,6 +4,9 @@ export class HttpError extends Error {
   }
 }
 
+/** A pause that does not keep a Node process alive on its own. */
+export const sleep = (ms: number) => new Promise<void>((r) => { (setTimeout(r, ms) as { unref?: () => void }).unref?.(); });
+
 const UA = "flight-radar-3d/1.0";
 
 export async function request(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {

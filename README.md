@@ -72,6 +72,7 @@ routes, registry ──┘      └─ recorder ── ten-minute chunks ──�
 ```
 
 - `server/scheduler.ts` spreads requests to stay inside each network's limits, backs off on errors, and slows down when nobody is watching. `server/sweep.ts` chooses the next area.
+- `server/service.ts` is the application itself: live store, polling, recording and the API. `server/index.ts` runs it on Node and adds HTTP, WebSocket and the image cache.
 - `server/store.ts` merges the networks; the newest fix wins.
 - `src/engine/` draws the globe. Aircraft are GPU instances that move in the vertex shader, so the frame rate does not depend on how many there are. Geometry is computed relative to the point in view, which keeps it steady from whole-Earth down to a runway and lets the globe unroll into a 2D map.
 - `scripts/build-data.ts` rebuilds the airport, airline, route, registry and airspace tables: `npm run data`.

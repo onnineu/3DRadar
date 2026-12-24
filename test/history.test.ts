@@ -3,13 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { gzipSync } from "node:zlib";
 
 const dir = mkdtempSync(join(tmpdir(), "fr3d-"));
-process.env.HISTORY_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
+await import("../server/reference-node.ts");
 const { History } = await import("../server/history.ts");
+const { fileArchive } = await import("../server/archive-files.ts");
 const { Store } = await import("../server/store.ts");
 const { parseReadsb } = await import("../server/sources/readsb.ts");
 const { Player } = await import("../src/net/playback.ts");
@@ -17,7 +17,7 @@ const { get, setPlayback } = await import("../src/state.ts");
 
 test("what was live can be recorded, restarted and played back, gaps included", async () => {
   const start = Date.now() - 60 * 60_000;
-  const store = new Store(), history = new History(store);
+  const store = new Store(), history = new History(store, fileArchive(dir));
   const minutes = [0, 1, 2, 3, 12, 13, 40, 41]; // a gap of 9 and one of 27 minutes
   const base = Math.ceil(start / 600_000) * 600_000;
   for (const m of minutes) {
@@ -27,8 +27,8 @@ test("what was live can be recorded, restarted and played back, gaps included", 
     for (const a of store.aircraft.values()) a.fix = now - 1000;
     await history.record(now);
   }
-  history.flushSync((b) => gzipSync(b));
-  const reopened = new History(new Store());
+  await history.flush();
+  const reopened = new History(new Store(), fileArchive(dir));
   const index = reopened.index();
   assert.equal(index.chunks.flatMap((c) => c.times).length, minutes.length);
 

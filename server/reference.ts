@@ -1,29 +1,24 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import { U16_NONE } from "../shared/protocol.ts";
 import { bearing, legMisfit } from "../shared/geo.ts";
-import { ROOT } from "./config.ts";
 
-const json = (n: string) => JSON.parse(readFileSync(join(ROOT, "public/ref", n), "utf8"));
+/*
+ * Lookup tables, filled in once by the host: reference-node.ts reads them from disk,
+ * cloud/worker.ts from its static files.
+ */
 
 type AirportRow = [string, string, string, string, string, number, number, number, number];
-export const airports: AirportRow[] = json("airports.json").airports;
-export const airlines: Record<string, [string, string]> = json("airlines.json");
-export const types: Record<string, [string, string, string, string]> = json("types.json");
-
+export let airports: AirportRow[] = [];
+export let airlines: Record<string, [string, string]> = {};
+export let types: Record<string, [string, string, string, string]> = {};
 export const airportIndex = new Map<string, number>();
-airports.forEach((a, i) => airportIndex.set(a[0], i));
-
 const iataToIcao = new Map<string, string>();
-for (const [icao, [, iata]] of Object.entries(airlines)) if (iata && !iataToIcao.has(iata)) iataToIcao.set(iata, icao);
 
 /** Sorted text blob searched in place: hundreds of thousands of rows without a Map of small strings. */
 class SortedLines {
   private buf: Buffer;
   private starts: Uint32Array;
-  constructor(file: string, private sep: number) {
-    this.buf = gunzipSync(readFileSync(join(ROOT, "data", file)));
+  constructor(text: Buffer, private sep: number) {
+    this.buf = text;
     let n = 1;
     for (const b of this.buf) if (b === 10) n++;
     this.starts = new Uint32Array(n + 1);
@@ -59,16 +54,55 @@ class SortedLines {
   }
 }
 
-const routeTable = new SortedLines("routes.txt.gz", 32);
-const registryTable = new SortedLines("registry.csv.gz", 59);
-export const datasetSizes = { routes: routeTable.size, registry: registryTable.size };
+let routeTable: SortedLines | null = null;
+let registryTable: SortedLines | null = null;
+let registryRow: ((hex: string) => Promise<string | null>) | null = null;
+let fleetOrder: string[] | null = null;
 
-export const typesByFleetSize = () => [...registryTable.count(2)].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+export interface ReferenceData {
+  airports: AirportRow[];
+  airlines: typeof airlines;
+  types: typeof types;
+  /** Uncompressed "CALLSIGN ICAO-ICAO" lines, sorted. */
+  routes: Buffer;
+  /** Uncompressed registry lines, sorted. Hosts short of memory leave it out and give `registryRow` instead. */
+  registry?: Buffer;
+  registryRow?: (hex: string) => Promise<string | null>;
+  /** Aircraft types by fleet size; counted from the registry when missing. */
+  fleetOrder?: string[];
+}
+
+export function setReference(d: ReferenceData) {
+  airports = d.airports;
+  airlines = d.airlines;
+  types = d.types;
+  airportIndex.clear();
+  airports.forEach((a, i) => airportIndex.set(a[0], i));
+  iataToIcao.clear();
+  for (const [icao, [, iata]] of Object.entries(airlines)) if (iata && !iataToIcao.has(iata)) iataToIcao.set(iata, icao);
+  routeTable = new SortedLines(d.routes, 32);
+  registryTable = d.registry ? new SortedLines(d.registry, 59) : null;
+  registryRow = d.registryRow ?? null;
+  fleetOrder = d.fleetOrder ?? null;
+}
+
+export const datasetSizes = () => ({ routes: routeTable?.size ?? 0, registry: registryTable?.size ?? 0 });
+
+export const typesByFleetSize = () => (fleetOrder ??= registryTable ? [...registryTable.count(2)].sort((a, b) => b[1] - a[1]).map(([t]) => t) : []);
 
 export interface RegistryEntry { reg: string; type: string; military: boolean; privacy: boolean; year: string; operator: string }
 
+/** Immediate lookup for incoming positions. Null when the table is not held in memory; the feeds carry type and registration too. */
 export function lookupRegistry(hex: string): RegistryEntry | null {
-  const row = registryTable.find(hex.toUpperCase());
+  return parseRow(registryTable?.find(hex.toUpperCase()) ?? null);
+}
+
+/** Lookup for one aircraft someone asked about, from wherever the host keeps the registry. */
+export async function findRegistry(hex: string): Promise<RegistryEntry | null> {
+  return registryTable ? lookupRegistry(hex) : parseRow((await registryRow?.(hex.toUpperCase())) ?? null);
+}
+
+function parseRow(row: string | null): RegistryEntry | null {
   if (!row) return null;
   const [, reg, type, flags, year, operator] = row.split(";");
   // tar1090-db flag positions: military, interesting, PIA, LADD.
@@ -93,7 +127,7 @@ export function routeChain(callsign: string): number[] | null {
   const hit = routeCache.get(callsign);
   if (hit !== undefined) return hit;
   const key = normaliseCallsign(callsign);
-  const row = key ? routeTable.find(key) : null;
+  const row = key ? (routeTable?.find(key) ?? null) : null;
   const chain = row ? row.slice(row.indexOf(" ") + 1).split("-").map((c) => airportIndex.get(c) ?? U16_NONE) : null;
   const ok = chain && chain.length > 1 && !chain.includes(U16_NONE) ? chain : null;
   if (routeCache.size > 60000) routeCache.clear();

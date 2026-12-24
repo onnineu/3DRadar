@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Category, FLAG_EMERGENCY, FLAG_GEO_ALT, FLAG_GROUND, FLAG_MLAT, FLAG_NON_ICAO, Source } from "../shared/protocol.ts";
+import "../server/reference-node.ts";
 import { classify, worldTypes } from "../server/classify.ts";
 import { airports, lookupRegistry, normaliseCallsign, resolveRoute } from "../server/reference.ts";
 import { parseStates } from "../server/sources/opensky.ts";

@@ -4,6 +4,7 @@ import {
 } from "../shared/protocol.ts";
 import { distanceKm } from "../shared/geo.ts";
 import { classify } from "./classify.ts";
+import { config } from "./config.ts";
 import { lookupRegistry, resolveRoute } from "./reference.ts";
 
 /** One observation from one source, before fusion. Missing values are null, never guessed. */
@@ -45,7 +46,7 @@ const AIR_TTL = 15 * 60_000;
 const GROUND_TTL = 5 * 60_000;
 const ROUTE_RECHECK = 3 * 60_000;
 const TRAIL_STRIDE = 5;
-const TRAIL_MAX = 500 * TRAIL_STRIDE;
+const TRAIL_MAX = config.trailPoints * TRAIL_STRIDE;
 
 export class Store {
   readonly aircraft = new Map<number, Tracked>();
@@ -147,7 +148,7 @@ export class Store {
       if (dt < 12_000 || (dt < 60_000 && dAlt < 400 && ground === wasGround && this.straight(a))) return;
     }
     t.push(a.fix, a.lat, a.lon, a.alt ?? NaN, ground ? 1 : 0);
-    if (t.length > TRAIL_MAX) t.splice(0, TRAIL_STRIDE * 50);
+    if (t.length > TRAIL_MAX) t.splice(0, TRAIL_STRIDE * Math.ceil(config.trailPoints / 10));
   }
 
   private straight(a: Tracked): boolean {

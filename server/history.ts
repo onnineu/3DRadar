@@ -1,16 +1,23 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
 import { encodeFrame, FrameType, type HistoryIndex, type Identity, type Position } from "../shared/protocol.ts";
 import { config } from "./config.ts";
+import { sleep } from "./http.ts";
 import type { Observation, Store } from "./store.ts";
 
 const gzip = promisify(gzipCb);
 const CHUNK_MS = 10 * 60_000;
 
-interface ChunkMeta { id: string; start: number; end: number; times: number[]; counts: number[]; bytes: number }
+export interface ChunkMeta { id: string; start: number; end: number; times: number[]; counts: number[]; bytes: number }
+
+/** Where finished chunks live: files on a normal server, SQLite on Cloudflare. */
+export interface Archive {
+  list(): ChunkMeta[];
+  read(id: string): Promise<Buffer>;
+  write(meta: ChunkMeta, body: Buffer): Promise<void> | void;
+  remove(id: string): Promise<void> | void;
+  saveIndex(all: ChunkMeta[]): Promise<void> | void;
+}
 
 /**
  * Records what the live feed actually showed, so the timeline can play it back.
@@ -19,17 +26,10 @@ interface ChunkMeta { id: string; start: number; end: number; times: number[]; c
 export class History {
   private chunks: ChunkMeta[] = [];
   private open: { meta: ChunkMeta; frames: Uint8Array[]; ids: Map<number, string> } | null = null;
-  private indexFile = join(config.history.dir, "index.json");
   private lock: Promise<unknown> = Promise.resolve();
 
-  constructor(private store: Store) {
-    mkdirSync(config.history.dir, { recursive: true });
-    if (existsSync(this.indexFile))
-      try {
-        this.chunks = (JSON.parse(readFileSync(this.indexFile, "utf8")) as ChunkMeta[]).filter((c) => existsSync(this.file(c.id)));
-      } catch {
-        console.warn("history index unreadable, starting a new one");
-      }
+  constructor(private store: Store, private archive: Archive) {
+    this.chunks = archive.list();
   }
 
   /** Writers touch the open chunk across awaits, so they take turns. */
@@ -39,11 +39,6 @@ export class History {
     return run;
   }
 
-  private file(id: string) { return join(config.history.dir, `${id}.bin.gz`); }
-
-  start() {
-    setInterval(() => void this.record().catch((e) => console.error("history:", (e as Error).message)), config.history.intervalMs).unref();
-  }
 
   async record(now = Date.now()) {
     const list = [...this.store.aircraft.values()].filter((a) => now - a.fix < 5 * 60_000);
@@ -73,17 +68,15 @@ export class History {
     this.open = null;
     const body = await gzip(Buffer.concat(frames), { level: 6 });
     meta.bytes = body.length;
-    await writeFile(this.file(meta.id), body);
+    await this.archive.write(meta, body);
     this.chunks.push(meta);
     this.chunks.sort((a, b) => a.start - b.start);
     await this.prune();
-    await this.saveIndex();
+    await this.archive.saveIndex(this.chunks);
   }
 
-  private async saveIndex() {
-    await writeFile(this.indexFile + ".tmp", JSON.stringify(this.chunks));
-    await rename(this.indexFile + ".tmp", this.indexFile);
-  }
+  /** Finish the chunk in progress, so nothing is lost if this process goes away. */
+  flush() { return this.exclusive(() => this.close()); }
 
   private async prune() {
     const cutoff = Date.now() - config.history.hours * 3_600_000;
@@ -91,20 +84,8 @@ export class History {
     while (this.chunks.length && (this.chunks[0].end < cutoff || total > config.history.maxMb * 1e6)) {
       const c = this.chunks.shift()!;
       total -= c.bytes;
-      await rm(this.file(c.id), { force: true });
+      await this.archive.remove(c.id);
     }
-  }
-
-  /** Called on shutdown so a restart does not lose the chunk in progress. */
-  flushSync(compress: (b: Buffer) => Buffer) {
-    if (!this.open) return;
-    const { meta, frames } = this.open;
-    const body = compress(Buffer.concat(frames));
-    meta.bytes = body.length;
-    writeFileSync(this.file(meta.id), body);
-    this.chunks.push(meta);
-    writeFileSync(this.indexFile, JSON.stringify(this.chunks));
-    this.open = null;
   }
 
   /** Seed the last hour from OpenSky's lookback when credentials allow it. */
@@ -115,7 +96,7 @@ export class History {
     for (let t = now - 55 * 60_000; t < now - 2 * 60_000; t += 5 * 60_000) {
       if (t < newest) continue;
       chunk.push({ time: t, ...toFrame(await load(Math.floor(t / 1000))) });
-      await new Promise((r) => setTimeout(r, 3000).unref());
+      await sleep(3000);
     }
     await this.exclusive(async () => {
       const live = this.open;
@@ -144,6 +125,6 @@ export class History {
   async chunk(id: string): Promise<{ body: Buffer; open: boolean } | null> {
     if (this.open?.meta.id === id) return { body: await gzip(Buffer.concat(this.open.frames), { level: 3 }), open: true };
     if (!this.chunks.some((c) => c.id === id)) return null;
-    return { body: await readFile(this.file(id)), open: false };
+    return { body: await this.archive.read(id), open: false };
   }
 }

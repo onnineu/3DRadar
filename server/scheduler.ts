@@ -2,7 +2,7 @@ import { FLAG_GROUND, Source, SOURCE_LABEL, icaoHex, type SourceStatus } from ".
 import { NM_KM, distanceKm } from "../shared/geo.ts";
 import { worldTypes } from "./classify.ts";
 import { config } from "./config.ts";
-import { HttpError, request } from "./http.ts";
+import { HttpError, request, sleep } from "./http.ts";
 import { OpenSky } from "./sources/opensky.ts";
 import { parseReadsb, type ReadsbResponse } from "./sources/readsb.ts";
 import type { Store } from "./store.ts";
@@ -43,13 +43,21 @@ abstract class Network {
   protected abstract next(now: number): Task | null;
   protected abstract describe(): string;
 
-  async loop() {
-    for (;;) {
+  async loop(running: () => boolean) {
+    while (running()) {
       const began = Date.now();
       const task = began >= this.resumeAt ? this.next(began) : null;
       if (task) await this.run(task);
-      await new Promise((r) => setTimeout(r, Math.max(100, this.spacing - (task ? Date.now() - began : 0))).unref());
+      await sleep(Math.max(100, this.spacing - (task ? Date.now() - began : 0)));
     }
+  }
+
+  /** One request now, outside the loop. False when backing off or nothing is due. */
+  async once(): Promise<boolean> {
+    const now = Date.now(), task = now >= this.resumeAt ? this.next(now) : null;
+    if (!task) return false;
+    await this.run(task);
+    return this.failures === 0;
   }
 
   private async run(task: Task) {
@@ -167,13 +175,20 @@ export class Scheduler {
     if (on.has("adsbfi")) this.networks.push(new AreaNetwork("adsbfi", Source.AdsbFi, config.adsbfi, this));
   }
 
-  start() {
-    for (const n of this.networks) void n.loop();
-    if (this.osState.enabled) void this.openskyLoop();
-  }
+  private generation = 0;
 
-  private async openskyLoop() {
-    for (let failures = 0; ; ) {
+  start() {
+    const mine = ++this.generation, running = () => mine === this.generation;
+    for (const n of this.networks) void n.loop(running);
+    if (this.osState.enabled) void this.openskyLoop(running);
+  }
+  stop() { this.generation++; }
+
+  /** A single look at the whole world, for hosts that sleep while nobody watches. */
+  async glance() { for (const n of this.networks) if (n instanceof WorldNetwork) await n.once(); }
+
+  private async openskyLoop(running: () => boolean) {
+    for (let failures = 0; running(); ) {
       let wait = this.opensky.periodMs;
       this.osState.requests++;
       try {
@@ -189,7 +204,7 @@ export class Scheduler {
         const after = e instanceof HttpError ? e.retryAfter : null;
         wait = after ? after * 1000 : Math.min(wait, 30_000 * 2 ** Math.min(5, failures++));
       }
-      await new Promise((r) => setTimeout(r, wait).unref());
+      await sleep(wait);
     }
   }
   /** False while OpenSky is not answering, so nothing else waits for it. */
