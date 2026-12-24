@@ -1,0 +1,49 @@
+{
+  "name": "flight-radar-3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time global flight tracking on an interactive 3D Earth",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "tsx watch --clear-screen=false server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build && esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.js",
+    "start": "node dist-server/index.js",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "data": "tsx scripts/build-data.ts"
+  },
+  "dependencies": {
+    "@fontsource/b612": "^5.3.1",
+    "@fontsource/b612-mono": "^5.3.1",
+    "@fontsource/saira-condensed": "^5.3.1",
+    "compression": "^1.8.2",
+    "express": "^5.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0",
+    "topojson-client": "^3.1.0",
+    "ws": "^8.23.4",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/compression": "^1.8.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@types/topojson-client": "^3.1.5",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "world-atlas": "^2.0.2"
+  }
+}

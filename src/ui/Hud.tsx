@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from "react";
+import { CATEGORY_LABEL } from "../../shared/protocol.ts";
+import { ALTITUDE_HEX, CATEGORY_HEX } from "../engine/palette.ts";
+import { set, setLayer, setSetting, useApp, type Layers } from "../state.ts";
+import { Icon, IconButton, Toggle, ago, engine, fmt, useTick, utc } from "./bits.tsx";
+
+/** Overall health of what is on screen, in plain words. */
+function useHealth(): { tone: "ok" | "warn" | "bad"; label: string; detail: string } {
+  const { link, status, playback } = useApp();
+  useTick(1000);
+  if (playback.on) return { tone: "warn", label: "Playback", detail: "Showing recorded positions, not live traffic" };
+  if (link.state === "connecting") return { tone: "warn", label: "Connecting", detail: "Opening the live feed" };
+  if (link.state === "lost") return { tone: "bad", label: "Connection lost", detail: "Reconnecting. Positions on screen are ageing" };
+  if (!status) return { tone: "warn", label: "Connecting", detail: "Waiting for the first update" };
+  const active = status.sources.filter((s) => s.state !== "off");
+  const up = active.filter((s) => s.state === "ok" || s.state === "degraded");
+  if (!status.tracked) return active.every((s) => s.state === "starting") ? { tone: "warn", label: "Acquiring", detail: "Waiting for the first positions" } : { tone: "bad", label: "No live data", detail: "None of the aviation networks is answering" };
+  if (!up.length) return { tone: "bad", label: "Sources offline", detail: `Last position received ${status.lastUpdate ? ago(Date.now() - status.lastUpdate) : "never"}` };
+  if ((status.medianAge ?? 0) > 120) return { tone: "warn", label: "Delayed", detail: `Half of all positions are over ${Math.round(status.medianAge! / 60)} min old` };
+  return { tone: "ok", label: "Live", detail: `${up.length} of ${active.length} sources, typical position ${status.medianAge} s old` };
+}
+
+export function Brand() {
+  const status = useApp((s) => s.status), playback = useApp((s) => s.playback);
+  const [open, setOpen] = useState(false);
+  const h = useHealth();
+  const count = playback.on ? playback.count : (status?.tracked ?? 0);
+  return (
+    <header className="brand">
+      <h1><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><circle cx="20" cy="20" r="15" /><ellipse cx="20" cy="20" rx="6.4" ry="15" /><path d="M5 20h30" /><path className="arc" d="M3 29C12 34 30 28 36 8" /><path className="tip" d="m36 3 2.8 7.6-5.7-1.2z" /></svg>
+        <span>Flight Radar <b>3D</b></span></h1>
+      <p className="count"><strong>{count ? fmt(count) : "\u2014"}</strong> {playback.on ? "aircraft in this recording" : "aircraft tracked now"}</p>
+      <button type="button" className={`health ${h.tone}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <i /><b>{h.label}</b><span>{h.detail}</span><Icon name="chevron" size={14} />
+      </button>
+      {open && <Sources />}
+    </header>
+  );
+}
+
+function Sources() {
+  const status = useApp((s) => s.status);
+  useTick(1000);
+  if (!status) return <div className="sources panel"><p>No status received yet.</p></div>;
+  return (
+    <div className="sources panel">
+      <table>
+        <thead><tr><th>Source</th><th>Newest fix for</th><th>Last answer</th></tr></thead>
+        <tbody>
+          {status.sources.map((s) => (
+            <tr key={s.id} className={s.state}>
+              <td><i className={`dot ${s.state}`} />{s.label}<small>{s.detail}</small></td>
+              <td>{fmt(s.aircraft)}</td>
+              <td>{s.lastOk ? ago(Date.now() - s.lastOk) : "None yet"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>Coverage depends on volunteer receivers on the ground. Oceans, deserts and some countries have gaps, and not every aircraft broadcasts its position.</p>
+    </div>
+  );
+}
+
+export function Stats() {
+  const { visible, airportsShown, routesShown, status, playback, settings } = useApp();
+  const [open, setOpen] = useState(innerWidth > 1100);
+  useTick(1000);
+  const counts = [0, 0, 0, 0, 0, 0];
+  if (open && engineReady()) for (const p of engine().planes.values()) counts[p.category]++;
+  const layers = useApp((s) => s.layers);
+  const keys: (keyof Layers)[] = ["commercial", "cargo", "private", "helicopter", "military", "other"];
+  const updated = playback.on ? playback.time : status?.lastUpdate;
+  return (
+    <section className={`stats${open ? "" : " shut"}`} aria-label="Global statistics">
+      <dl>
+        <div><dt>In view</dt><dd>{fmt(visible)}</dd></div>
+        <div><dt>{playback.on ? "In recording" : "Tracked by sources"}</dt><dd>{fmt(playback.on ? playback.count : (status?.tracked ?? 0))}</dd></div>
+        <div><dt>Airports shown</dt><dd>{fmt(airportsShown)}</dd></div>
+        <div><dt>Routes drawn</dt><dd>{fmt(routesShown)}</dd></div>
+        <div><dt>{playback.on ? "Recorded at" : "Last update"}</dt><dd>{updated ? `${utc(updated, true)} UTC` : "None yet"}</dd></div>
+      </dl>
+      {settings.colorBy === "category" ? (
+        <ul>
+          {keys.map((k, i) => (
+            <li key={k}><button type="button" className={layers[k] ? "" : "off"} aria-pressed={layers[k]} onClick={() => setLayer(k, !layers[k])} title={layers[k] ? `Hide ${CATEGORY_LABEL[i].toLowerCase()}` : `Show ${CATEGORY_LABEL[i].toLowerCase()}`}><i style={{ background: CATEGORY_HEX[i] }} />{CATEGORY_LABEL[i]}<b>{fmt(counts[i])}</b></button></li>
+          ))}
+        </ul>
+      ) : (
+        <div className="ramp"><i style={{ background: `linear-gradient(90deg, ${ALTITUDE_HEX.join(",")})` }} /><span>Ground</span><span>22,500 ft</span><span>45,000 ft</span></div>
+      )}
+      <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide statistics" : "Statistics"}</button>
+    </section>
+  );
+}
+const engineReady = () => { try { return Boolean(engine()?.planes); } catch { return false; } };
+
+export function ViewControls() {
+  const flat = useApp((s) => s.flat);
+  return (
+    <nav className="view-controls" aria-label="View">
+      <button type="button" className="mode" onClick={() => engine().setFlat(!flat)} title={flat ? "Wrap the map back into a globe" : "Unroll the globe into a flat map"}><span className={flat ? "" : "on"}>3D</span><span className={flat ? "on" : ""}>2D</span></button>
+      <IconButton icon="home" label="Global view (H)" onClick={() => engine().home()} />
+      <IconButton icon="north" label="Point north and level the view (N)" onClick={() => engine().view.resetNorth()} />
+      <IconButton icon="plus" label="Zoom in (+)" onClick={() => engine().view.zoom(0.55)} />
+      <IconButton icon="minus" label="Zoom out (-)" onClick={() => engine().view.zoom(1.8)} />
+    </nav>
+  );
+}
+
+export function LayersPanel() {
+  const { layers: l, info } = useApp();
+  const t = (k: keyof Layers, label: string, swatch?: string, note?: string, disabled?: boolean) => <Toggle key={k} label={label} on={l[k]} swatch={swatch} note={note} disabled={disabled} onChange={(v) => setLayer(k, v)} />;
+  return (
+    <Drawer title="Map layers">
+      <h3>Traffic</h3>
+      {t("aircraft", "Live aircraft")}
+      <div className="nest">
+        {t("commercial", "Commercial flights", CATEGORY_HEX[0], undefined, !l.aircraft)}
+        {t("cargo", "Cargo flights", CATEGORY_HEX[1], undefined, !l.aircraft)}
+        {t("private", "Private and general aviation", CATEGORY_HEX[2], undefined, !l.aircraft)}
+        {t("helicopter", "Helicopters", CATEGORY_HEX[3], undefined, !l.aircraft)}
+        {t("military", "Military", CATEGORY_HEX[4], undefined, !l.aircraft)}
+        {t("other", "Other and unclassified", CATEGORY_HEX[5], undefined, !l.aircraft)}
+        {t("ground", "Aircraft on the ground", undefined, undefined, !l.aircraft)}
+      </div>
+      {t("routes", "Flight routes", undefined, "Great-circle lines between published airports")}
+      <h3>Airports and airspace</h3>
+      {t("majorAirports", "Major international airports")}
+      {t("airports", "All airports", undefined, "Smaller fields appear as you zoom in")}
+      {t("airspace", "Airspace boundaries", "#9d8cff", "Flight information regions")}
+      {t("borders", "Coastlines and borders")}
+      <h3>Weather and light</h3>
+      {t("weather", "Weather conditions", undefined, info.weather || "Airport reports and hazard areas")}
+      {t("radar", "Rain radar", undefined, info.radar || "Latest composite where radar exists")}
+      {t("clouds", "Cloud coverage", undefined, info.clouds)}
+      {t("dayNight", "Day and night lighting")}
+      {l.weather && <ul className="key"><li><i style={{ background: "#59eb8c" }} />Good</li><li><i style={{ background: "#5c9eff" }} />Marginal</li><li><i style={{ background: "#ff615c" }} />Poor</li><li><i style={{ background: "#ff5ceb" }} />Very poor</li><li><i className="line" />Hazard area</li></ul>}
+    </Drawer>
+  );
+}
+
+export function SettingsPanel() {
+  const { settings: s, info, fps } = useApp();
+  return (
+    <Drawer title="Settings">
+      <Choice label="Units" value={s.units} options={[["aviation", "ft, kt, NM"], ["metric", "m, km/h, km"]]} onChange={(v) => setSetting("units", v)} />
+      <Choice label="Colour aircraft by" value={s.colorBy} options={[["category", "Category"], ["altitude", "Altitude"]]} onChange={(v) => setSetting("colorBy", v)} />
+      <Choice label="Close-up imagery" value={s.imagery} options={[["sentinel", "Sentinel-2"], ["bluemarble", "Blue Marble"], ["off", "Off"]]} onChange={(v) => setSetting("imagery", v)} />
+      {info.imagery && <p className="warn-text">{info.imagery}</p>}
+      <Choice label="Rendering quality" value={s.quality} options={[["auto", "Auto"], ["high", "High"], ["low", "Low"]]} onChange={(v) => setSetting("quality", v)} />
+      <label className="range">Route density<input type="range" min="0.1" max="1" step="0.05" value={s.routeDensity} onChange={(e) => setSetting("routeDensity", +e.target.value)} /></label>
+      <label className="range">Earth brightness<input type="range" min="0.6" max="1.6" step="0.05" value={s.brightness} onChange={(e) => setSetting("brightness", +e.target.value)} /></label>
+      <Toggle label="Aircraft labels when zoomed in" on={s.labels} onChange={(v) => setSetting("labels", v)} />
+      <Toggle label="Cluster counts when zoomed out" on={s.clusters} onChange={(v) => setSetting("clusters", v)} />
+      <Toggle label="Drift slowly when idle" on={s.autoRotate} onChange={(v) => setSetting("autoRotate", v)} />
+      <p className="fine">Rendering at {fps} frames per second. Drag to rotate, scroll to zoom, right-drag to tilt. Press / to search, H for the global view.</p>
+      <h3>Data</h3>
+      <p className="fine">Positions: OpenSky Network, adsb.lol (ODbL), airplanes.live, adsb.fi. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, EUMETSAT. Weather: aviationweather.gov, RainViewer. Not for navigation.</p>
+    </Drawer>
+  );
+}
+
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <fieldset className="choice"><legend>{label}</legend>
+      <div>{options.map(([v, text]) => <button key={v} type="button" aria-pressed={v === value} className={v === value ? "on" : ""} onClick={() => onChange(v)}>{text}</button>)}</div>
+    </fieldset>
+  );
+}
+
+function Drawer({ title, children }: { title: string; children: React.ReactNode }) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const out = (e: PointerEvent) => { if (!el.current?.contains(e.target as Node) && !(e.target as Element).closest?.(".top-right")) set({ panel: null }); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); set({ panel: null }); } };
+    addEventListener("pointerdown", out, true);
+    addEventListener("keydown", esc, true);
+    return () => { removeEventListener("pointerdown", out, true); removeEventListener("keydown", esc, true); };
+  }, []);
+  return <div className="drawer panel" ref={el} role="dialog" aria-label={title}><header><h2>{title}</h2><IconButton icon="close" label={`Close ${title.toLowerCase()}`} onClick={() => set({ panel: null })} /></header><div className="scroll">{children}</div></div>;
+}
+
+/** Full-width message for states where the globe alone would be misleading. */
+export function Notice() {
+  const { status, link, playback, booted } = useApp();
+  useTick(1000);
+  if (!booted || playback.on) return null;
+  if (link.state === "lost" && link.attempts > 2) return <div className="notice bad" role="status"><b>Lost contact with the server</b><span>Trying again automatically. Aircraft on screen are at their last known positions.</span></div>;
+  if (!status || status.tracked) return null;
+  const active = status.sources.filter((s) => s.state !== "off");
+  if (!active.some((s) => s.state === "down" || s.state === "limited")) return null;
+  return (
+    <div className="notice bad" role="status">
+      <b>No live positions are arriving</b>
+      <span>The globe stays empty rather than showing made-up traffic. Retrying automatically.</span>
+      <ul>{active.map((s) => <li key={s.id}><i className={`dot ${s.state}`} />{s.label}: {s.detail}</li>)}</ul>
+    </div>
+  );
+}

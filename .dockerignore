@@ -1,0 +1,6 @@
+node_modules
+dist
+dist-server
+data/history
+data/tile-cache
+.env

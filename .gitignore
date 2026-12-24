@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-server/
+data/history/
+data/tile-cache/
+*.log
+
+# Settings with keys in them stay on your own machine
+.env
+.env.*
+!.env.example
