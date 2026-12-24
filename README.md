@@ -33,13 +33,12 @@ The same app runs on Cloudflare's free plan at https://flight-radar-3d.connectai
 ```bash
 npm run build:cloud
 npx wrangler deploy
-npx wrangler secret put ADSBLOL_API_KEY
 ```
 
 It differs from running the server yourself:
 
 - **One network.** Only adsb.lol answers requests from Cloudflare. adsb.fi refuses them and OpenSky does not reply.
-- **It needs a key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. A free key from https://www.adsb.lol/mmb has its own quota. Keys made without an account expire after 30 days.
+- **It needs a key.** adsb.lol counts requests without a key per internet address, and Cloudflare's addresses are shared, so that quota is normally used up by others. A free key from https://www.adsb.lol/mmb has its own quota. The app asks for one while no key works, checks it with adsb.lol and keeps it on the server. Keys made without an account expire after 30 days; the app then asks again.
 - **Slower updates.** With 500 requests a day the world refreshes about every 40 to 80 seconds while someone watches.
 - **Recording** runs while someone watches, then every 15 minutes for a day after the last visit.
 - **Map pictures** load straight from their publishers instead of through a cache.

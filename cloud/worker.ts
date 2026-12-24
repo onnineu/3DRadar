@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { gunzipSync } from "node:zlib";
+import { config } from "../server/config.ts";
+import { HttpError, request } from "../server/http.ts";
 import { setReference } from "../server/reference.ts";
 import { Service, type Peer } from "../server/service.ts";
 import { sqlArchive } from "./archive-sql.ts";
@@ -23,6 +25,7 @@ export class Radar extends DurableObject<Env> {
   private visitors = new Map<Peer, { socket: ServerSocket; heard: number }>();
   private emptySince = 0;
   private rows = new Map<string, string | null>();
+  private keyTriedAt = 0;
 
   /** Loads the tables on first use after each cold start; about a second. */
   private ready(): Promise<Service> {
@@ -32,6 +35,7 @@ export class Radar extends DurableObject<Env> {
   private async boot() {
     const [airports, airlines, types, fleetOrder, routes] = await Promise.all([this.json("ref/airports.json"), this.json("ref/airlines.json"), this.json("ref/types.json"), this.json("data/fleet.json"), this.table("data/routes.txt.gz")]);
     setReference({ airports: airports.airports, airlines, types, fleetOrder, routes, registryRow: (hex) => this.registryRow(hex) });
+    config.adsblolKey = (await this.ctx.storage.get<string>("adsblolKey")) || config.adsblolKey;
     return new Service(sqlArchive(this.ctx.storage.sql));
   }
 
@@ -59,7 +63,35 @@ export class Radar extends DurableObject<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const service = await this.ready();
-    return url.pathname === "/live" ? this.live(service) : service.api(url);
+    if (url.pathname === "/live") return this.live(service);
+    return url.pathname === "/api/key" ? this.takeKey(service, req) : service.api(url);
+  }
+
+  /**
+   * Takes an adsb.lol key from the app, only while none works. It is tried first, then stored here;
+   * no answer ever contains it.
+   */
+  private async takeKey(service: Service, req: Request): Promise<Response> {
+    const say = (status: number, error: string) => Response.json({ error }, { status });
+    if (req.method !== "POST") return say(405, "send the key with POST");
+    const network = service.scheduler.keyless;
+    if (!network) return say(409, "A working key is already in place.");
+    const key = (await req.text()).trim();
+    if (!/^sk-lol-[\w-]{8,200}$/.test(key)) return say(400, "That does not look like an adsb.lol key. It starts with sk-lol-.");
+    if (Date.now() - this.keyTriedAt < 3000) return say(429, "One moment, then try again.");
+    this.keyTriedAt = Date.now();
+    try {
+      await (await request(`${config.adsblol}/v2/type/A388`, { headers: { "x-api-key": key } })).body?.cancel();
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 0;
+      if (status === 401 || status === 403) return say(400, "adsb.lol does not accept that key.");
+      if (status !== 429) return say(502, "adsb.lol is not answering right now. Try again in a minute.");
+      // 429: a genuine key that has used up today's requests. Keep it; tomorrow it works.
+    }
+    await this.ctx.storage.put("adsblolKey", key);
+    config.adsblolKey = key;
+    network.useKey(key);
+    return Response.json({ ok: true });
   }
 
   private live(service: Service): Response {
@@ -125,10 +157,10 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const { pathname, host } = new URL(req.url);
     if (pathname !== "/live" && !pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
+    const origin = req.headers.get("origin");
+    if (origin && (pathname === "/live" || req.method !== "GET") && URL.parse(origin)?.host !== host) return new Response("Open the app itself instead.", { status: 403 });
     if (pathname === "/live") {
       if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This address is for the app's live connection.", { status: 426 });
-      const origin = req.headers.get("origin");
-      if (origin && new URL(origin).host !== host) return new Response("Open the app itself instead.", { status: 403 });
     }
     return env.RADAR.get(env.RADAR.idFromName("world"), { locationHint: "weur" }).fetch(req);
   },

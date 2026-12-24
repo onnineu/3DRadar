@@ -31,6 +31,8 @@ export const config = {
   },
   adsblol: process.env.ADSBLOL_API ?? "https://api.adsb.lol",
   adsblolKey: process.env.ADSBLOL_API_KEY ?? "",
+  /** Hosts whose shared address leaves no keyless quota let the app ask for an adsb.lol key. */
+  askForKey: process.env.ASK_FOR_KEY === "1",
   airplaneslive: process.env.AIRPLANESLIVE_API ?? "https://api.airplanes.live",
   airplanesliveKey: process.env.AIRPLANESLIVE_API_KEY ?? "",
   adsbfi: process.env.ADSBFI_API ?? "https://opendata.adsb.fi/api",

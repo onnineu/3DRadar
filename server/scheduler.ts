@@ -32,6 +32,7 @@ abstract class Network {
   errors = 0;
   protected error = "";
   protected limited = false;
+  private rejected = false;
   /** Requests left in the current quota window, as the network reports them. */
   protected quota: { left: number; total: number; resetAt: number } | null = null;
   private failures = 0;
@@ -69,7 +70,7 @@ abstract class Network {
       this.s.store.ingest(list);
       this.lastOk = Date.now();
       this.failures = 0;
-      this.limited = false;
+      this.limited = this.rejected = false;
       task.done?.(list.length);
     } catch (e) {
       this.errors++;
@@ -77,10 +78,24 @@ abstract class Network {
       this.error = (e as Error).message;
       const http = e instanceof HttpError ? e : null;
       this.limited = http?.status === 429;
+      this.rejected = http?.status === 401 || http?.status === 403;
       if (this.limited) this.spacing = Math.min(8000, this.spacing * 1.5);
       this.resumeAt = Date.now() + (http?.retryAfter ? Math.min(http.retryAfter, 3600) * 1000 : Math.min(300_000, 2000 * 2 ** Math.min(this.failures, 8)));
     }
   }
+
+  /** Switches to another API key at once, whatever happened with the old one. */
+  useKey(key: string) {
+    this.headers = { "x-api-key": key };
+    this.quota = null;
+    this.limited = this.rejected = false;
+    this.failures = this.resumeAt = 0;
+    this.spacing = config.requestSpacingMs;
+    this.reset();
+  }
+  protected reset() {}
+  /** No key, or one that has expired. A working key whose quota is used up does not count. */
+  get needsKey() { return !this.headers["x-api-key"] || this.rejected; }
 
   private meter(h: Headers) {
     const left = Number(h.get("x-ratelimit-remaining") ?? NaN), reset = Number(h.get("x-ratelimit-reset") ?? NaN), total = parseInt(h.get("x-ratelimit-limit") ?? "", 10);
@@ -100,6 +115,7 @@ class WorldNetwork extends Network {
   private last = 0;
   private period = 0;
   private path = `/v2/type/${worldTypes(1000).join(",")}`;
+  protected override reset() { this.last = 0; }
 
   protected next(now: number): Task | null {
     this.period = this.pace(now);
@@ -187,6 +203,9 @@ export class Scheduler {
   /** A single look at the whole world, for hosts that sleep while nobody watches. */
   async glance() { for (const n of this.networks) if (n instanceof WorldNetwork) await n.once(); }
 
+  /** The network that is waiting for a key from the app, on hosts that ask for one. */
+  get keyless() { return config.askForKey ? this.networks.find((n) => n.id === "adsblol" && n.needsKey) : undefined; }
+
   private async openskyLoop(running: () => boolean) {
     for (let failures = 0; running(); ) {
       let wait = this.opensky.periodMs;
@@ -234,7 +253,7 @@ export class Scheduler {
     const o = this.osState;
     const age = o.lastOk ? Date.now() - o.lastOk : Infinity;
     const every = this.opensky.authenticated ? "every 90 s" : "every 15 min (no account set)";
-    const list: SourceStatus[] = this.networks.map((n) => n.status(bySource[n.source]));
+    const list: SourceStatus[] = this.networks.map((n) => ({ ...n.status(bySource[n.source]), ...(n === this.keyless ? { needsKey: true } : {}) }));
     const off = (id: string, source: Source, detail: string) => { if (!list.some((s) => s.id === id)) list.push({ id, label: SOURCE_LABEL[source], state: "off", detail, lastOk: null, aircraft: 0, requests: 0, errors: 0 }); };
     list.push({
       id: "opensky", label: SOURCE_LABEL[Source.OpenSky], lastOk: o.lastOk, aircraft: bySource[Source.OpenSky], requests: o.requests, errors: o.errors,

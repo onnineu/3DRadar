@@ -182,6 +182,8 @@ export interface SourceStatus {
   aircraft: number;
   requests: number;
   errors: number;
+  /** This network waits for an API key that can be entered in the app. */
+  needsKey?: boolean;
 }
 export interface StatusMessage {
   type: "status";

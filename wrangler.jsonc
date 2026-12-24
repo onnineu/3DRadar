@@ -9,9 +9,10 @@
   "assets": { "directory": "dist-cloud/site", "binding": "ASSETS" },
   "durable_objects": { "bindings": [{ "name": "RADAR", "class_name": "Radar" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Radar"] }],
-  // The adsb.lol key is a secret, not a variable: `npx wrangler secret put ADSBLOL_API_KEY`.
+  // The adsb.lol key does not belong here: the app asks for it and the Durable Object keeps it.
   "vars": {
     "SOURCES": "adsblol",
+    "ASK_FOR_KEY": "1",
     "OFF_REASON": "Not available to the hosted version",
     "HISTORY_INTERVAL_S": "120",
     "HISTORY_MAX_MB": "800",

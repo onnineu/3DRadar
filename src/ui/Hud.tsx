@@ -38,6 +38,32 @@ export function Brand() {
   );
 }
 
+/** Asks for the adsb.lol key the hosted version needs. */
+function KeyForm() {
+  const [key, setKey] = useState(""), [busy, setBusy] = useState(false), [note, setNote] = useState("");
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setNote("Checking the key with adsb.lol");
+    try {
+      const r = await fetch("/api/key", { method: "POST", body: key.trim() });
+      setNote(r.ok ? "Key accepted. Aircraft appear in a few seconds." : ((await r.json()) as { error: string }).error);
+    } catch { setNote("Could not reach the server. Try again."); }
+    setBusy(false);
+  };
+  return (
+    <form className="key-form" onSubmit={send}>
+      <h3>Live aircraft need a free adsb.lol key</h3>
+      <ol>
+        <li>Open <a href="https://www.adsb.lol/mmb" target="_blank" rel="noreferrer">adsb.lol/mmb</a>, choose <i>anonymous</i> and press <i>start solving</i>. It can take a few minutes.</li>
+        <li>Paste the key here. The server keeps it and shows it to nobody. It lasts 30 days.</li>
+      </ol>
+      <div><input value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-lol-" aria-label="adsb.lol key" autoComplete="off" autoCapitalize="off" spellCheck={false} /><button type="submit" disabled={busy || !key.trim()}>Save key</button></div>
+      {note && <p role="status">{note}</p>}
+    </form>
+  );
+}
+
 function Sources() {
   const status = useApp((s) => s.status);
   useTick(1000);
@@ -194,6 +220,7 @@ export function Notice() {
       <b>No live positions are arriving</b>
       <span>The globe stays empty rather than showing made-up traffic. Retrying automatically.</span>
       <ul>{active.map((s) => <li key={s.id}><i className={`dot ${s.state}`} />{s.label}: {s.detail}</li>)}</ul>
+      {active.some((s) => s.needsKey) && <KeyForm />}
     </div>
   );
 }
