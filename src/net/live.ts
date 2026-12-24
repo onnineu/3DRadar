@@ -1,5 +1,6 @@
 import { decodeFrame, type ClientMessage, type ClosedMessage, type Frame, type StatusMessage } from "../../shared/protocol.ts";
 import { get, set } from "../state.ts";
+import { RECORDING } from "./edition.ts";
 
 /** WebSocket link to the server, with automatic reconnection. */
 export class LiveLink {
@@ -31,7 +32,7 @@ export class LiveLink {
   }
 
   connect() {
-    if (get().resting) return;
+    if (RECORDING || get().resting) return;
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
     set({ link: { state: this.attempts ? "lost" : "connecting", since: Date.now(), attempts: this.attempts } });
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);

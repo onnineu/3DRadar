@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { RECORDING } from "../net/edition.ts";
 import { setPlayback, useApp } from "../state.ts";
 import { IconButton, duration, engine, fmt, useTick, useWidth, utc, utcDay } from "./bits.tsx";
 
@@ -17,16 +18,18 @@ export function Timeline() {
   useEffect(() => {
     const load = () => void engine().player.refresh();
     load();
+    if (RECORDING) return;
     const id = setInterval(load, 30_000);
     return () => clearInterval(id);
   }, []);
 
   const retention = history?.retentionHours ?? 24;
   const first = history?.chunks[0]?.start ?? null;
-  const now = Date.now();
+  // A recording has its own ends; the live timeline always ends now.
+  const now = (RECORDING && history?.chunks.at(-1)?.end) || Date.now();
   const recorded = first ? (now - first) / 3_600_000 : 0;
   const span = hours ?? (recorded > 6 ? 24 : recorded > 1 ? 6 : 1);
-  const t1 = now, t0 = now - span * 3_600_000;
+  const t1 = now, t0 = RECORDING && first ? first : now - span * 3_600_000;
   const H = 40;
   const x = (t: number) => ((t - t0) / (t1 - t0)) * width;
   const timeAt = (px: number) => t0 + (Math.max(0, Math.min(width, px)) / Math.max(1, width)) * (t1 - t0);
@@ -40,7 +43,7 @@ export function Timeline() {
   const y = (n: number) => H - 3 - (n / peak) * (H - 10);
 
   const ticks = useMemo(() => {
-    const every = (width < 500 ? 2 : 1) * (span === 1 ? 10 : span === 6 ? 60 : 180) * 60_000;
+    const every = (width < 500 ? 2 : 1) * (t1 - t0 < 2 * 3_600_000 ? 10 : span <= 6 ? 60 : 180) * 60_000;
     const out: number[] = [];
     for (let t = Math.ceil(t0 / every) * every; t < t1; t += every) out.push(t);
     return out;
@@ -59,7 +62,7 @@ export function Timeline() {
   const inGap = nearest && Math.abs(nearest.t - timeAt(hover!)) > 6 * 60_000;
 
   return (
-    <footer className={`timeline${pb.on ? " past" : ""}`} aria-label="Timeline">
+    <footer className={`timeline${pb.on ? " past" : ""}${RECORDING ? " alone" : ""}`} aria-label="Timeline">
       <div className="transport">
         <IconButton icon="rewind" label="Play backwards" on={pb.on && pb.playing && pb.speed < 0} onClick={async () => { if (!pb.on && !(await engine().enterPlayback(now - 60_000))) return; setPlayback({ playing: true, speed: -Math.abs(pb.speed) }); }} />
         <IconButton icon={pb.on && pb.playing ? "pause" : "play"} label={pb.on && pb.playing ? "Pause" : pb.on ? "Play" : "Play the recording"} onClick={() => { if (!pb.on) void engine().enterPlayback(t0); else setPlayback({ playing: !pb.playing }); }} />
@@ -83,10 +86,10 @@ export function Timeline() {
         </div>
         <div className="scale">{ticks.filter((t) => x(t) > 20 && x(t) < width - 20).map((t) => <span key={t} style={{ left: `${((t - t0) / (t1 - t0)) * 100}%` }}>{utc(t)}</span>)}</div>
       </div>
-      <div className="mode-box">
+      {!RECORDING && <div className="mode-box">
         <div className="windows" role="group" aria-label="Timeline range">{WINDOWS.filter((w) => w <= retention).map((w) => <button key={w} type="button" aria-pressed={w === span} className={w === span ? "on" : ""} onClick={() => setHours(w)}>{w} h</button>)}</div>
         <button type="button" className={`live-btn${pb.on ? "" : flowing ? " on" : " dry"}`} onClick={() => engine().goLive()} disabled={!pb.on}><i />{pb.on ? "Return to LIVE" : "LIVE"}</button>
-      </div>
+      </div>}
     </footer>
   );
 }
@@ -99,7 +102,7 @@ export function PlaybackBanner() {
     <>
       <div className="past-frame" aria-hidden="true" />
       <div className="past-banner" role="status">
-        <b>Historical playback</b><time>{utcDay(pb.time)} {utc(pb.time, true)} UTC</time>
+        <b>{RECORDING ? "Recorded flights, not live" : "Historical playback"}</b><time>{utcDay(pb.time)} {utc(pb.time, true)} UTC</time>
         <span>{pb.loading ? "Loading recording" : pb.gap ? "Nothing was recorded here" : `${duration(Date.now() - pb.time)} ago, ${pb.playing ? `${pb.speed < 0 ? "rewinding" : "playing"} at ${Math.abs(pb.speed)}\u00d7` : "paused"}`}</span>
       </div>
     </>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { file } from "./edition.ts";
 import { normalizeText } from "./text.ts";
 
 export interface Airport { idx: number; icao: string; iata: string; name: string; city: string; country: string; lat: number; lon: number; elev: number; size: number; hay: string }
@@ -22,7 +23,7 @@ const listeners = new Set<() => void>();
 export const useReference = () => useSyncExternalStore((f) => (listeners.add(f), () => listeners.delete(f)), () => ref.ready);
 
 const json = async <T,>(name: string): Promise<T> => {
-  const r = await fetch(`/ref/${name}`);
+  const r = await fetch(file(`ref/${name}`));
   if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
   return r.json();
 };

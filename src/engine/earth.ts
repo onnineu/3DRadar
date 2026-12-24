@@ -2,12 +2,16 @@ import {
   AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NormalBlending, Points,
   RepeatWrapping, ShaderMaterial, SphereGeometry, Texture, TextureLoader, type IUniform,
 } from "three";
+import { file } from "../net/edition.ts";
+import { picture } from "../net/images.ts";
 import { GEO, shared } from "./glsl.ts";
 
-export const loader = new TextureLoader();
+const loader = new TextureLoader();
 
 export function loadTexture(url: string, done?: () => void): Texture {
-  const t = loader.load(url, () => done?.());
+  const t = new Texture();
+  const fail = (e: unknown) => console.warn("texture unavailable", url, e);
+  picture(url).then((src) => loader.load(src, (x) => { t.image = x.image; t.needsUpdate = true; done?.(); }, undefined, fail), fail);
   t.wrapS = RepeatWrapping;
   t.minFilter = LinearMipmapLinearFilter;
   t.magFilter = LinearFilter;
@@ -120,8 +124,8 @@ export class Earth {
   constructor(ready: () => void) {
     let left = 3;
     const one = () => { if (--left === 0) ready(); };
-    const day = loadTexture("/textures/earth-day.jpg", one);
-    this.surface = { uNight: { value: loadTexture("/textures/earth-night.jpg", one) }, uSurface: { value: loadTexture("/textures/earth-surface.jpg", one) }, uExposure: { value: 1 } };
+    const day = loadTexture(file("textures/earth-day.jpg"), one);
+    this.surface = { uNight: { value: loadTexture(file("textures/earth-night.jpg"), one) }, uSurface: { value: loadTexture(file("textures/earth-surface.jpg"), one) }, uExposure: { value: 1 } };
     const grid = relativeGrid(288, 144);
 
     this.mesh = new Mesh(
@@ -144,7 +148,7 @@ void main() {
       }),
     );
 
-    this.cloudTex = { value: loadTexture("/textures/clouds-static.jpg") };
+    this.cloudTex = { value: loadTexture(file("textures/clouds-static.jpg")) };
     this.clouds = new Mesh(
       grid,
       new ShaderMaterial({
@@ -220,7 +224,7 @@ void main() {
   }
 
   setClouds(url: string, onLoad: () => void, onError: () => void) {
-    loader.load(url, (t) => {
+    picture(url).then((src) => loader.load(src, (t) => {
       t.wrapS = RepeatWrapping;
       t.minFilter = LinearMipmapLinearFilter;
       t.anisotropy = 4;
@@ -228,7 +232,7 @@ void main() {
       this.cloudTex.value = t;
       this.infrared.value = 1;
       onLoad();
-    }, undefined, onError);
+    }, undefined, onError), onError);
   }
 }
 

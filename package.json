@@ -14,6 +14,7 @@
     "build": "vite build && esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.js",
     "build:web": "vite build",
     "build:cloud": "tsx scripts/build-cloud.ts",
+    "build:page": "tsx scripts/build-page.ts",
     "start": "node dist-server/index.js",
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",

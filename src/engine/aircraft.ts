@@ -206,7 +206,7 @@ export class AircraftLayer {
 
   /** Where an aircraft is drawn at `now`. Must match the vertex shader. Radians. */
   shown(p: Plane, now: number, blended = true): Shown {
-    const age = (now - p.fix) / 1000;
+    const age = (now - p.fix) / 1000, coast = this.uniforms.uCoast.value as number;
     let lon = p.lon * DEG, lat = p.lat * DEG, alt = p.alt;
     if (p.next) {
       const t = Math.max(0, Math.min(1, (now - p.fix) / Math.max(1, p.next.fix - p.fix)));
@@ -216,7 +216,7 @@ export class AircraftLayer {
       return { lon: wrapPi(lon), lat, h: Math.max(0, p.alt ?? 0) * FT_R * shared.uAltK.value, altFt: alt, age: 0, coasting: false };
     }
     if (p.track !== null && p.gs !== null) {
-      const dt = Math.max(-5, Math.min(MAX_COAST_S, age));
+      const dt = Math.max(-5, Math.min(coast, age));
       const trk = p.track * DEG, v = p.gs * KT_RADS;
       lat += Math.cos(trk) * v * dt;
       lon += (Math.sin(trk) * v * dt) / Math.max(0.02, Math.cos(lat));
@@ -228,7 +228,7 @@ export class AircraftLayer {
       lon += b[i] * w;
       lat += b[i + 1] * w;
     }
-    return { lon: wrapPi(lon), lat, h: Math.max(0, p.alt ?? 0) * FT_R * shared.uAltK.value, altFt: alt, age, coasting: age > MAX_COAST_S };
+    return { lon: wrapPi(lon), lat, h: Math.max(0, p.alt ?? 0) * FT_R * shared.uAltK.value, altFt: alt, age, coasting: age > coast };
   }
 
   isVisible(p: Plane): boolean {

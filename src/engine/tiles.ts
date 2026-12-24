@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, GLSL3, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, NormalBlending, ShaderMaterial, Texture } from "three";
 import { wrapPi } from "../../shared/geo.ts";
 import { SURFACE, type SurfaceUniforms } from "./earth.ts";
+import { picture } from "../net/images.ts";
 import { GEO, shared } from "./glsl.ts";
 import type { View } from "./view.ts";
 
@@ -55,7 +56,7 @@ export class TileLayer {
   private fragment: string;
   private errors = 0;
 
-  constructor(private opt: { url: (z: number, x: number, y: number) => string; minZ: number; maxZ: number; overlay: boolean; surface: SurfaceUniforms; order: number; detail: number }) {
+  constructor(private opt: { url: (z: number, x: number, y: number) => string; minZ: number; maxZ: number; overlay: boolean; surface: SurfaceUniforms; order: number; detail: number; /** Altitude below which pictures are used, and how many to keep in memory. */ from?: number; keep?: number }) {
     this.grid = new BufferGeometry();
     const p: number[] = [], idx: number[] = [];
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) p.push(i, j, 0);
@@ -114,7 +115,7 @@ void main() {
     for (const t of this.tiles.values()) if (t.mesh) t.mesh.visible = false;
     const want: Tile[] = [];
     // Base texture is sharp enough from far away; only stream when it would look soft.
-    if (this.opt.overlay || view.altitude < 2.2) this.visit(view, 0, 0, 0, want, now);
+    if (this.opt.overlay || view.altitude < (this.opt.from ?? 2.2)) this.visit(view, 0, 0, 0, want, now);
     want.sort((a, b) => a.z - b.z);
     this.queue = [];
     for (const t of want) {
@@ -124,7 +125,8 @@ void main() {
       else if (t.state === "failed" && now > t.retryAt) { t.state = "loading"; t.retryAt = 0; this.queue.push(t); }
     }
     this.pump();
-    if (this.tiles.size > 420) this.evict(now);
+    if (this.opt.keep) this.trim(now, this.opt.keep);
+    else if (this.tiles.size > 420) this.evict(now);
   }
 
   private visit(view: View, z: number, x: number, y: number, want: Tile[], now: number) {
@@ -217,6 +219,7 @@ void main() {
       const done = () => { this.active--; };
       img.onload = () => {
         done();
+        if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
         if (this.tiles.get(t.key) !== t) return;
         const tex = new Texture(img);
         tex.wrapS = tex.wrapT = ClampToEdgeWrapping;
@@ -231,14 +234,22 @@ void main() {
         this.errors = 0;
         this.failing = false;
       };
-      img.onerror = () => {
+      const fail = () => {
         done();
         t.state = "failed";
         t.retryAt = performance.now() + 20000;
         if (++this.errors > 5 && this.loaded === 0) this.failing = true;
       };
-      img.src = src;
+      img.onerror = fail;
+      picture(src).then((s) => { img.src = s; }, fail);
     }
+  }
+
+  /** Large pictures: forget the ones out of sight, whatever their level. */
+  private trim(now: number, keep: number) {
+    const held = [...this.tiles.values()].filter((t) => t.texture);
+    if (held.length <= keep) return;
+    for (const t of held.filter((t) => now - t.usedAt > 1500).sort((a, b) => a.usedAt - b.usedAt).slice(0, held.length - keep)) { this.drop(t); this.tiles.delete(t.key); }
   }
 
   private evict(now: number) {

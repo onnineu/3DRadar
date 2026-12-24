@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import type { RecordingIndex } from "../shared/recording.ts";
+import { RECORDING } from "./net/edition.ts";
 import type { AircraftDetail, ClosedMessage, HistoryIndex, StatusMessage, TrackResponse } from "../shared/protocol.ts";
 
 export interface Layers {
@@ -33,6 +35,8 @@ interface State {
   track: TrackResponse | null;
   trackPending: boolean;
   history: HistoryIndex | null;
+  /** The recording a page was built with; null in the live app. */
+  recording: RecordingIndex | null;
   playback: Playback;
   info: LayerInfo;
   panel: "layers" | "settings" | null;
@@ -52,7 +56,7 @@ export const useApp = create<State>(() => ({
     aircraft: true, commercial: true, cargo: true, private: true, helicopter: true, military: true, other: true, ground: true,
     airports: true, majorAirports: true, routes: true, weather: false, radar: false, clouds: true, dayNight: true, airspace: false, borders: true,
   }),
-  settings: saved("fr3d.settings", { colorBy: "category", imagery: "sentinel", labels: true, clusters: true, autoRotate: true, units: "aviation", routeDensity: 0.6, quality: "auto", brightness: 1 } as Settings),
+  settings: saved("fr3d.settings", { colorBy: "category", imagery: RECORDING ? "bluemarble" : "sentinel", labels: true, clusters: true, autoRotate: true, units: "aviation", routeDensity: 0.6, quality: "auto", brightness: 1 } as Settings),
   link: { state: "connecting", since: Date.now(), attempts: 0 },
   resting: false,
   closed: null,
@@ -69,7 +73,8 @@ export const useApp = create<State>(() => ({
   track: null,
   trackPending: false,
   history: null,
-  playback: { on: false, time: 0, playing: false, speed: 30, loading: false, gap: false, count: 0 },
+  recording: null,
+  playback: { on: false, time: 0, playing: false, speed: RECORDING ? 10 : 30, loading: false, gap: false, count: 0 },
   info: { clouds: "", weather: "", radar: "", imagery: "" },
   panel: null,
   booted: false,

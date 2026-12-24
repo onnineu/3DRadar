@@ -4,6 +4,7 @@ import type { Plane } from "../engine/aircraft.ts";
 import { CATEGORY_HEX } from "../engine/palette.ts";
 import { airlineOf, airportCode, flightNumber, ref, typeName, useReference, type Airport } from "../net/reference.ts";
 import { normalizeText } from "../net/text.ts";
+import { get } from "../state.ts";
 import { Icon, app, engine, fmt } from "./bits.tsx";
 
 interface Found { airports: Airport[]; planes: Plane[]; total: number; why: string }
@@ -104,7 +105,7 @@ export function Search() {
               <b>{airportCode(a)}</b><span>{a.name}<small>{[a.city, ref.countries[a.country]].filter(Boolean).join(", ")}</small></span><em>{a.icao}</em>
             </button>
           ))}
-          {found.planes.length > 0 && <h4>Aircraft<span>{found.total > found.planes.length ? `${found.planes.length} of ${fmt(found.total)}` : fmt(found.total)} tracked now</span></h4>}
+          {found.planes.length > 0 && <h4>Aircraft<span>{found.total > found.planes.length ? `${found.planes.length} of ${fmt(found.total)}` : fmt(found.total)} {get().playback.on ? "found" : "tracked now"}</span></h4>}
           {found.planes.map((p, k) => {
             const i = k + found.airports.length, o = ref.airports[p.origin], d = ref.airports[p.dest], no = flightNumber(p.callsign);
             return (

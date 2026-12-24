@@ -109,10 +109,19 @@ routes, registry ──┘      └─ recorder ── ten-minute chunks ──�
 
 - `server/scheduler.ts` spreads requests to stay inside each network's limits, backs off on errors, and slows down when nobody is watching. `server/sweep.ts` chooses the next area.
 - `server/service.ts` is the application itself: live store, polling, recording and the API. `server/index.ts` runs it on Node and adds HTTP, WebSocket and the image cache.
+- `src/net/recording.ts` answers the app's requests from the files of a page without a server.
 - `cloud/worker.ts` runs the same service on Cloudflare, in one Durable Object that all visitors share.
 - `server/store.ts` merges the networks; the newest fix wins.
 - `src/engine/` draws the globe. Aircraft are GPU instances that move in the vertex shader, so the frame rate does not depend on how many there are. Geometry is computed relative to the point in view, which keeps it steady from whole-Earth down to a runway and lets the globe unroll into a 2D map.
 - `scripts/build-data.ts` rebuilds the airport, airline, route, registry and airspace tables: `npm run data`.
+
+## A page without a server
+
+`npm run build:page -- http://localhost:8080` turns what a running copy of the app has recorded into `dist-page/`: the whole app as plain files, for places where a page may not contact any server. It shows real flights from that recording, says everywhere that they are recorded and not live, and starts again at the end.
+
+- Let the app run with `SOURCES=adsblol HISTORY_INTERVAL_S=60` for as long as the page should last. Positions from the other networks are left out, because only adsb.lol's licence lets a recording be passed on. An hour takes about 14 MB.
+- Weather reports and clouds are those of the moment of the build. Rain radar, aircraft photos and close-up satellite pictures need the internet and are not included; the map is NASA's Blue Marble at about 1 km per pixel over Europe, North America and Asia.
+- The page holds no keys. Everyone who can open it can read all the data in it.
 
 ## Sources and licences
 

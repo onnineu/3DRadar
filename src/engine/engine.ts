@@ -3,6 +3,7 @@ import { DEG, EARTH_NM, distanceKm, wrapPi } from "../../shared/geo.ts";
 import { Category, FLAG_GROUND, FrameType, U16_NONE, type Frame, type Metar, type Sigmet } from "../../shared/protocol.ts";
 import { LiveLink } from "../net/live.ts";
 import { cloudsUrl, setRadarFrame, tileUrl } from "../net/images.ts";
+import { RECORDING, file } from "../net/edition.ts";
 import { Player, type Snapshot } from "../net/playback.ts";
 import { loadRunways, ref, type Airport } from "../net/reference.ts";
 import { get, set, setInfo, setPlayback, useApp } from "../state.ts";
@@ -73,7 +74,7 @@ export class Engine {
     this.renderer.sortObjects = true;
     this.overlay = new Overlay(canvas2d);
     this.earth = new Earth(() => set({ booted: true }));
-    this.imagery = new TileLayer({ url: (z, x, y) => tileUrl(get().settings.imagery, z, x, y), minZ: 2, maxZ: 13, overlay: false, surface: this.earth.surface, order: 3, detail: 0.62 });
+    this.imagery = new TileLayer({ url: (z, x, y) => tileUrl(get().settings.imagery, z, x, y), overlay: false, surface: this.earth.surface, order: 3, ...(RECORDING ? { minZ: 3, maxZ: 5, detail: 1.8, from: 1.1, keep: 24 } : { minZ: 2, maxZ: 13, detail: 0.62 }) });
     this.radar = new TileLayer({ url: (z, x, y) => tileUrl("radar", z, x, y), minZ: 1, maxZ: 7, overlay: true, surface: this.earth.surface, order: 9, detail: 0.5 });
     this.airports = new PointLayer(true, 14, this.dpr);
     this.stations = new PointLayer(false, 13, this.dpr);
@@ -198,7 +199,7 @@ export class Engine {
 
   private async loadGeography() {
     try {
-      const l = (await (await fetch("/ref/lines.json")).json()) as { coast: number[][]; borders: number[][] };
+      const l = (await (await fetch(file("ref/lines.json"))).json()) as { coast: number[][]; borders: number[][] };
       const coast = hairlines(l.coast, css("#6fd0ff"), 0.3, 5), borders = hairlines(l.borders, css("#7fa8d8"), 0.2, 5);
       coast.name = "coast";
       borders.name = "borders";
@@ -218,7 +219,7 @@ export class Engine {
     this.fir = new Group();
     this.lines.add(this.fir);
     try {
-      const f = (await (await fetch("/ref/fir.json")).json()) as { oceanic: boolean; rings: number[][] }[];
+      const f = (await (await fetch(file("ref/fir.json"))).json()) as { oceanic: boolean; rings: number[][] }[];
       this.fir.add(hairlines(f.filter((x) => !x.oceanic).flatMap((x) => x.rings), css("#9d8cff"), 0.42, 6), hairlines(f.filter((x) => x.oceanic).flatMap((x) => x.rings), css("#5f7bff"), 0.34, 6));
     } catch (e) { console.warn("airspace unavailable", e); }
   }
@@ -237,6 +238,12 @@ export class Engine {
   setRadar(frame: string) { if (setRadarFrame(frame)) this.radar.clear(); }
 
   loadClouds() {
+    if (RECORDING) {
+      const at = get().recording?.cloudsAt;
+      if (at) this.earth.setClouds(cloudsUrl, () => setInfo({ clouds: `Satellite mosaic, fetched ${new Date(at).toISOString().slice(11, 16)} UTC, updated 3-hourly` }), () => setInfo({ clouds: "Static picture" }));
+      else setInfo({ clouds: "Static picture" });
+      return;
+    }
     this.earth.setClouds(`${cloudsUrl}?h=${Math.floor(Date.now() / 3_600_000)}`, () => {
       fetch(cloudsUrl, { method: "HEAD" }).then((r) => {
         const m = r.headers.get("last-modified");

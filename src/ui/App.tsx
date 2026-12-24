@@ -3,6 +3,8 @@ import type { Metar, Sigmet } from "../../shared/protocol.ts";
 import { Engine } from "../engine/engine.ts";
 import { loadReference } from "../net/reference.ts";
 import { api } from "../net/api.ts";
+import { RECORDING } from "../net/edition.ts";
+import { preload } from "../net/recording.ts";
 import { set, setInfo, useApp } from "../state.ts";
 import { Brand, LayersPanel, Notice, SettingsPanel, Stats, ViewControls } from "./Hud.tsx";
 import { AircraftPanel, AirportPanel } from "./Panel.tsx";
@@ -27,9 +29,10 @@ export function App() {
     }
     app.engine = e;
     if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { engine: e });
-    e.link.connect();
-    loadReference().then(() => e.onReference(), () => setFailure("The airport and airline tables did not load. Check the connection and reload the page."));
-    setUp(true);
+    const reference = loadReference();
+    if (RECORDING) reference.then(() => e.enterPlayback(0)).then((ok) => { if (!ok) throw new Error("no recording"); setUp(true); void preload(); }).catch(() => setFailure("The recorded flights did not load. Check the connection and reload the page."));
+    else { e.link.connect(); setUp(true); }
+    reference.then(() => e.onReference(), () => setFailure("The airport and airline tables did not load. Check the connection and reload the page."));
     return () => { e.dispose(); app.engine = null; setUp(false); };
   }, []);
 
@@ -37,10 +40,11 @@ export function App() {
 
   return (
     <div className={`app${selected !== null || airport !== null ? " with-detail" : ""}${following ? " following" : ""}${playback.on ? " past" : ""}`}>
-      <canvas ref={gl} aria-label="Interactive globe with live aircraft" />
+      <canvas ref={gl} aria-label={`Interactive globe with ${RECORDING ? "recorded" : "live"} aircraft`} />
       <canvas ref={over} className="over" aria-hidden="true" />
       <div className="shade" aria-hidden="true" />
       <div className={`curtain${booted ? " gone" : ""}`} />
+      {RECORDING && !up && !failure && <div className="opening" role="status">Loading the recorded flights</div>}
       {failure && <div className="failure" role="alert">{failure}</div>}
       {up && <>
         <PlaybackBanner />
@@ -86,7 +90,7 @@ function useWeather(up: boolean) {
     return () => clearInterval(id);
   }, [up, weather]);
   useEffect(() => {
-    if (!up || !radar) return;
+    if (!up || !radar || RECORDING) return;
     const load = () => api("/api/weather/radar").then((r) => (r.ok ? r.json() : Promise.reject())).then((r: { time: number; frame: string } | null) => { app.engine?.setRadar(r?.frame ?? ""); setInfo({ radar: r ? `RainViewer, ${ago(Date.now() - r.time)}` : "No radar frame published" }); }, () => setInfo({ radar: "Radar service unreachable" }));
     void load();
     const id = setInterval(load, 5 * 60_000);

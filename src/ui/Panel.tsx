@@ -5,6 +5,7 @@ import type { Plane } from "../engine/aircraft.ts";
 import { CATEGORY_HEX } from "../engine/palette.ts";
 import { airlineOf, airportCode, flightNumber, loadRunways, ref, typeName, type Airport } from "../net/reference.ts";
 import { api } from "../net/api.ts";
+import { RECORDING } from "../net/edition.ts";
 import { get, set, useApp } from "../state.ts";
 import { Field, Icon, IconButton, ago, altitude, climb, distance, duration, engine, fmt, speed, useTick, useWidth, utc } from "./bits.tsx";
 
@@ -34,7 +35,7 @@ function useDetail(icao: number, callsign: string) {
     void detail();
     void track();
     // Asked from the browser, which is how Planespotters offers this API to web pages.
-    if (icao < 0x1000000)
+    if (icao < 0x1000000 && !RECORDING)
       fetch(`https://api.planespotters.net/pub/photos/hex/${hex}`, { ...opt, referrerPolicy: "origin" }).then((r) => (r.ok ? r.json() : null)).then((r) => { const f = r?.photos?.[0]; if (f) setPhoto({ src: (f.thumbnail_large ?? f.thumbnail).src, link: f.link, photographer: f.photographer }); }, () => {});
     const a = setInterval(detail, 5000), b = setInterval(track, 20000);
     return () => { stop.abort(); clearInterval(a); clearInterval(b); };
@@ -90,7 +91,7 @@ export function AircraftPanel({ icao }: { icao: number }) {
         {o && d && <button type="button" onClick={() => engine().showRoute()}><Icon name="route" size={17} />Show route</button>}
       </div>
 
-      <Section title="Live flight data" note={playback.on ? "Recorded" : age > 90 ? `Delayed, ${ago(age * 1000).replace(" ago", " old")}` : undefined}>
+      <Section title={RECORDING ? "Flight data" : "Live flight data"} note={playback.on ? "Recorded" : age > 90 ? `Delayed, ${ago(age * 1000).replace(" ago", " old")}` : undefined}>
         <Field label={p.flags & FLAG_GEO_ALT ? "Altitude (GPS)" : "Altitude"} {...(air ? v(w.altFt, altitude) : { value: "On the ground" })} />
         <Field label="Ground speed" {...v(p.gs, speed)} />
         <Field label="Track" value={p.track === null ? null : `${String(Math.round(p.track) % 360).padStart(3, "0")}\u00b0`} />
@@ -99,7 +100,7 @@ export function AircraftPanel({ icao }: { icao: number }) {
         <Field label="Longitude" value={`${Math.abs(lon).toFixed(4)}\u00b0 ${lon < 0 ? "W" : "E"}`} />
         <Field label="Squawk" value={p.squawk} />
         <Field label="Last position" value={playback.on ? `${utc(p.fix, true)} UTC` : ago(age * 1000)} hint="Between fixes the marker moves along the last reported track and speed" />
-        <Field wide label="Position source" value={`${SOURCE_LABEL[p.source]}${p.flags & FLAG_MLAT ? ", multilateration" : ""}${w.coasting ? ", held at last estimate" : ""}`} />
+        <Field wide label="Position source" value={`${SOURCE_LABEL[p.source]}${p.flags & FLAG_MLAT ? ", multilateration" : ""}${w.coasting ? (playback.on ? ", held at the last one received" : ", held at last estimate") : ""}`} />
       </Section>
 
       <Altitude track={track} pending={trackPending} now={now} />
@@ -249,7 +250,7 @@ export function AirportPanel({ index }: { index: number }) {
     <Shell title={airportCode(a)} badge={a.iata ? a.icao : undefined} subtitle={a.name}>
       <p className="lead">{[a.city, ref.countries[a.country]].filter(Boolean).join(", ")}</p>
       <div className="actions"><button type="button" onClick={() => engine().openAirport(a, true)}><Icon name="target" size={17} />Zoom to airport</button></div>
-      <Section title="Traffic now">
+      <Section title={RECORDING ? "Traffic at this moment" : "Traffic now"}>
         <Field label="Inbound" value={fmt(arrivals.length)} /><Field label="Outbound" value={fmt(departures.length)} /><Field label="On the ground" value={fmt(onField.length)} hint="Only aircraft whose transponder is on and within receiver range" />
       </Section>
       <Flights title="Next to arrive" list={arrivals} other={(p) => ref.airports[p.origin]} arrow="from" />

@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { CATEGORY_LABEL } from "../../shared/protocol.ts";
 import { ALTITUDE_HEX, CATEGORY_HEX } from "../engine/palette.ts";
+import { RECORDING } from "../net/edition.ts";
 import { set, setLayer, setSetting, useApp, type Layers } from "../state.ts";
 import { Icon, IconButton, Toggle, ago, engine, fmt, useTick, utc } from "./bits.tsx";
 
+/** "24 Dec 2026, 20:31 to 21:40 UTC" */
+const spanOf = (times: number[]) => `${new Date(times[0]).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}, ${utc(times[0])} to ${utc(times.at(-1)!)} UTC`;
+
 /** Overall health of what is on screen, in plain words. */
 function useHealth(): { tone: "ok" | "warn" | "bad"; label: string; detail: string } {
-  const { link, status, playback, closed } = useApp();
+  const { link, status, playback, closed, recording } = useApp();
   useTick(1000);
+  if (RECORDING) return { tone: "warn", label: "Recording", detail: recording ? spanOf(recording.times) : "" };
   if (playback.on) return { tone: "warn", label: "Playback", detail: "Showing recorded positions, not live traffic" };
   if (closed) return { tone: "bad", label: "Closed", detail: "This month's viewing hours are used up" };
   if (link.state === "connecting") return { tone: "warn", label: "Connecting", detail: "Opening the live feed" };
@@ -34,7 +39,7 @@ export function Brand() {
       <button type="button" className={`health ${h.tone}`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <i /><b>{h.label}</b><span>{h.detail}</span><Icon name="chevron" size={14} />
       </button>
-      {open && <Sources />}
+      {open && (RECORDING ? <AboutRecording /> : <Sources />)}
     </header>
   );
 }
@@ -64,6 +69,18 @@ function KeyForm({ kind }: { kind: "any" | "requested" }) {
       <div><input value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-lol-" aria-label="adsb.lol key" autoComplete="off" autoCapitalize="off" spellCheck={false} /><button type="submit" disabled={busy || !key.trim()}>Save key</button></div>
       {note && <p role="status">{note}</p>}
     </form>
+  );
+}
+
+function AboutRecording() {
+  const r = useApp((s) => s.recording);
+  if (!r) return null;
+  return (
+    <div className="sources panel">
+      <p>These are the positions of real aircraft on {spanOf(r.times)}, received by volunteers of the <a href="https://www.adsb.lol" target="_blank" rel="noreferrer">adsb.lol</a> network and recorded {r.times.length} times. No aircraft is made up, and nothing here is live: this page cannot contact any server. At its end the recording starts again.</p>
+      <p>Between two recorded positions a marker moves along a straight line from one to the other. Oceans, deserts and some countries have gaps, and not every aircraft broadcasts its position.</p>
+      <p>The recording is a database under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noreferrer">ODbL 1.0</a> licence, as is the adsb.lol data it was made from.</p>
+    </div>
   );
 }
 
@@ -142,7 +159,7 @@ export function LayersPanel() {
   return (
     <Drawer title="Map layers">
       <h3>Traffic</h3>
-      {t("aircraft", "Live aircraft")}
+      {t("aircraft", RECORDING ? "Aircraft" : "Live aircraft")}
       <div className="nest">
         {t("commercial", "Commercial flights", CATEGORY_HEX[0], undefined, !l.aircraft)}
         {t("cargo", "Cargo flights", CATEGORY_HEX[1], undefined, !l.aircraft)}
@@ -160,7 +177,7 @@ export function LayersPanel() {
       {t("borders", "Coastlines and borders")}
       <h3>Weather and light</h3>
       {t("weather", "Weather conditions", undefined, info.weather || "Airport reports and hazard areas")}
-      {t("radar", "Rain radar", undefined, info.radar || "Latest composite where radar exists")}
+      {RECORDING ? <Toggle label="Rain radar" on={false} disabled note="Not in this version" onChange={() => {}} /> : t("radar", "Rain radar", undefined, info.radar || "Latest composite where radar exists")}
       {t("clouds", "Cloud coverage", undefined, info.clouds)}
       {t("dayNight", "Day and night lighting")}
       {l.weather && <ul className="key"><li><i style={{ background: "#59eb8c" }} />Good</li><li><i style={{ background: "#5c9eff" }} />Marginal</li><li><i style={{ background: "#ff615c" }} />Poor</li><li><i style={{ background: "#ff5ceb" }} />Very poor</li><li><i className="line" />Hazard area</li></ul>}
@@ -174,7 +191,7 @@ export function SettingsPanel() {
     <Drawer title="Settings">
       <Choice label="Units" value={s.units} options={[["aviation", "ft, kt, NM"], ["metric", "m, km/h, km"]]} onChange={(v) => setSetting("units", v)} />
       <Choice label="Colour aircraft by" value={s.colorBy} options={[["category", "Category"], ["altitude", "Altitude"]]} onChange={(v) => setSetting("colorBy", v)} />
-      <Choice label="Close-up imagery" value={s.imagery} options={[["sentinel", "Sentinel-2"], ["bluemarble", "Blue Marble"], ["off", "Off"]]} onChange={(v) => setSetting("imagery", v)} />
+      <Choice label="Close-up imagery" value={s.imagery} options={RECORDING ? [["bluemarble", "Blue Marble"], ["off", "Off"]] : [["sentinel", "Sentinel-2"], ["bluemarble", "Blue Marble"], ["off", "Off"]]} onChange={(v) => setSetting("imagery", v)} />
       {info.imagery && <p className="warn-text">{info.imagery}</p>}
       <Choice label="Rendering quality" value={s.quality} options={[["auto", "Auto"], ["high", "High"], ["low", "Low"]]} onChange={(v) => setSetting("quality", v)} />
       <label className="range">Route density<input type="range" min="0.1" max="1" step="0.05" value={s.routeDensity} onChange={(e) => setSetting("routeDensity", +e.target.value)} /></label>
@@ -184,7 +201,7 @@ export function SettingsPanel() {
       <Toggle label="Drift slowly when idle" on={s.autoRotate} onChange={(v) => setSetting("autoRotate", v)} />
       <p className="fine">Rendering at {fps} frames per second. Drag to rotate, scroll to zoom, right-drag to tilt. Press / to search, H for the global view.</p>
       <h3>Data</h3>
-      <p className="fine">Positions: OpenSky Network, adsb.lol (ODbL 1.0, recordings included), airplanes.live, adsb.fi. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, EUMETSAT. Weather: aviationweather.gov, RainViewer. Not for navigation.</p>
+      <p className="fine">Positions: {RECORDING ? "adsb.lol (ODbL 1.0)" : "OpenSky Network, adsb.lol (ODbL 1.0, recordings included), airplanes.live, adsb.fi"}. Routes and airlines: Virtual Radar Server standing data. Registry: tar1090-db. Airports: OurAirports. Airspace: VAT-Spy project (CC BY-SA 4.0). Imagery: NASA Blue Marble{RECORDING ? "" : "; Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2020"}; night lights by Solar System Scope (CC BY 4.0). Clouds: Matt Eason, contains modified EUMETSAT data. Weather: aviationweather.gov{RECORDING ? "" : ", RainViewer"}. Not for navigation.</p>
     </Drawer>
   );
 }

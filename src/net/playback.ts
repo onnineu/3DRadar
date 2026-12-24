@@ -1,6 +1,7 @@
 import { decodeFrame, type HistoryIndex, type Identity, type Position } from "../../shared/protocol.ts";
 import { get, set, setPlayback } from "../state.ts";
 import { api } from "./api.ts";
+import { RECORDING } from "./edition.ts";
 
 export interface Snapshot { time: number; positions: Map<number, Position>; identity: (icao: number) => Identity | undefined }
 interface Chunk { id: string; frames: Snapshot[] }
@@ -103,6 +104,8 @@ export class Player {
     let t = this.time + dtMs * p.speed;
     const a = this.times[this.at], b = this.times[this.at + 1];
     if (a && b && b.t - a.t > MAX_GAP && t > a.t && t < b.t) t = p.speed > 0 ? b.t : a.t;
+    // A page that only has its recording starts it again.
+    if (RECORDING && t >= range[1]) { void this.seek(range[0], true); return; }
     if (t >= range[1] || t <= range[0]) setPlayback({ playing: false });
     this.time = Math.max(range[0], Math.min(range[1], t));
     void this.settle(false);
