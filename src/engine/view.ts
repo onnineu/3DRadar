@@ -92,6 +92,8 @@ export class View {
 
   /* ---------- Taking hold ---------- */
 
+  /** Still turning noticeably after a push. */
+  get spinning() { return Math.hypot(this.vx, this.vy) > 0.03 * Math.min(1, this.dist); }
   get held() { return this.hold !== null && this.hold.kind !== "zoom"; }
 
   /**

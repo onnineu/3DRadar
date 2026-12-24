@@ -298,7 +298,7 @@ export class Engine {
   private bind() {
     const el = this.gl;
     const pts = new Map<number, { x: number; y: number }>(), v = this.view;
-    let moved = 0, downAt = 0, heldAt = 0, from = { x: 0, y: 0 }, mode: "pan" | "orbit" | "lens" = "pan", dragging = false;
+    let moved = 0, downAt = 0, heldAt = 0, from = { x: 0, y: 0 }, mode: "pan" | "orbit" | "lens" = "pan", dragging = false, stopped = false;
     let two: { kind: "" | "tilt" | "pinch"; d: number; w: number; x: number; y: number; from: [number, number] } | null = null;
     let tap = { t: -1e9, x: 0, y: 0 }, touchAt = -1e9;
     const on = <K extends keyof HTMLElementEventMap>(t: EventTarget, k: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
@@ -316,6 +316,7 @@ export class Engine {
       el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
       if (pts.size === 1) {
+        stopped = v.spinning; // this press is for stopping the globe, not for what happens to be under it
         moved = 0; downAt = heldAt = e.timeStamp; from = { x: e.offsetX, y: e.offsetY }; two = null;
         const again = e.pointerType !== "mouse" && downAt - tap.t < 320 && Math.hypot(e.offsetX - tap.x, e.offsetY - tap.y) < 40;
         // While following, dragging swings the camera around the aircraft instead of leaving it.
@@ -379,7 +380,7 @@ export class Engine {
       if (touch) touchAt = e.timeStamp;
       if (mode === "lens") { tap.t = -1e9; v.zoom(0.4, e.offsetX, e.offsetY); return; }
       if (touch) tap = { t: e.timeStamp, x: e.offsetX, y: e.offsetY };
-      this.click(e.offsetX, e.offsetY, touch);
+      if (!stopped) this.click(e.offsetX, e.offsetY, touch);
     };
     on(el, "pointerup", up);
     on(el, "pointercancel", up);

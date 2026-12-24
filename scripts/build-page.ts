@@ -1,6 +1,8 @@
 // Builds dist-page/: the app as plain files with a recording inside, for places where a page may not contact any
 // server. Everything comes from a running copy of the app, so let that record for as long as the page should last:
 //   npm run build:page -- http://localhost:8080
+// To put changed code around the recording that is already in dist-page/:
+//   npm run build:page -- --keep
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, type Plugin } from "vite";
@@ -12,6 +14,12 @@ import { UNIT, pack, type AircraftRow, type PositionRow, type RecordingIndex } f
 const PART = 5, MAX_FILE = 30e6;
 const root = join(import.meta.dirname, ".."), out = join(root, "dist-page"), cache = join(root, "data/tile-cache/page");
 const from = process.argv[2] ?? "http://localhost:8080";
+if (from === "--keep") {
+  if (!existsSync(join(out, "recording/index.json"))) throw new Error("dist-page/ has no recording to keep");
+  rmSync(join(out, "assets"), { recursive: true, force: true });
+  await buildApp();
+  process.exit();
+}
 const ask = async (path: string) => { const r = await fetch(from + path); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r; };
 const rows = (list: unknown[]) => `[\n${list.map((x) => JSON.stringify(x)).join(",\n")}\n]\n`;
 
@@ -102,17 +110,21 @@ files.set("recording/index.json", JSON.stringify({
 
 /* ---------- The app ---------- */
 
-const about = "A 3D globe with real aircraft on it, in the manner of a flight radar. It plays back a recording of positions that thousands of aircraft broadcast over about an hour; it is not live. Turn and zoom the globe, or unroll it into a flat map, search for a flight, airline or airport, open an aircraft to see its route, height and speed, follow it, switch map layers, and move along the timeline. Dark night-sky look with glowing city lights.";
-const page: Plugin = {
-  name: "page",
-  enforce: "pre",
-  // Fonts travel inside the style sheet, in one format.
-  transform: (code, id) => (id.includes("@fontsource") ? code.replace(/,\s*url\([^)]*\.woff\)\s*format\(['"]woff['"]\)/g, "") : undefined),
-  transformIndexHtml: { order: "pre", handler: (html) => html.replace(", viewport-fit=cover", "").replace("Live aircraft positions worldwide", "Recorded aircraft positions").replace("</title>", `</title>\n    <meta name="claude:search" content="${about}" />`) },
-};
-process.env.VITE_RECORDING = "1";
+async function buildApp() {
+  const about = "A 3D globe with real aircraft on it, in the manner of a flight radar. It plays back a recording of positions that thousands of aircraft broadcast over about an hour; it is not live. Turn and zoom the globe, or unroll it into a flat map, search for a flight, airline or airport, open an aircraft to see its route, height and speed, follow it, switch map layers, and move along the timeline. Dark night-sky look with glowing city lights.";
+  const page: Plugin = {
+    name: "page",
+    enforce: "pre",
+    // Fonts travel inside the style sheet, in one format.
+    transform: (code, id) => (id.includes("@fontsource") ? code.replace(/,\s*url\([^)]*\.woff\)\s*format\(['"]woff['"]\)/g, "") : undefined),
+    transformIndexHtml: { order: "pre", handler: (html) => html.replace(", viewport-fit=cover", "").replace("Live aircraft positions worldwide", "Recorded aircraft positions").replace("</title>", `</title>\n    <meta name="claude:search" content="${about}" />`) },
+  };
+  process.env.VITE_RECORDING = "1";
+  await build({ root, base: "./", logLevel: "warn", plugins: [page], build: { outDir: out, emptyOutDir: false, assetsInlineLimit: (path) => path.endsWith(".woff2") } });
+}
+
 rmSync(out, { recursive: true, force: true });
-await build({ root, base: "./", logLevel: "warn", plugins: [page], build: { outDir: out, emptyOutDir: true, assetsInlineLimit: (path) => path.endsWith(".woff2") } });
+await buildApp();
 for (const [name, body] of files) {
   if (body.length > MAX_FILE) throw new Error(`${name} is too large`);
   mkdirSync(join(out, name, ".."), { recursive: true });

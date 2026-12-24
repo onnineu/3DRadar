@@ -53,6 +53,7 @@ test("a push keeps the globe spinning the same way, and a touch stops it", async
   for (let i = 1; i <= 12; i++) { v.dragTo(500 + i * 10, 400); v.step(DT); await tick(); }
   const last = v.lon;
   v.release();
+  assert.ok(v.spinning);
   v.step(DT);
   const first = wrapPi(v.lon - last);
   assert.ok(first < 0, "a push to the right turns the globe west to east under the camera");
@@ -60,6 +61,7 @@ test("a push keeps the globe spinning the same way, and a touch stops it", async
   for (let i = 0; i < 600; i++) { v.step(DT); const d = Math.abs(wrapPi(v.lon - prev)); assert.ok(d <= step + 1e-9, "it only ever slows down"); step = d; turned += d; prev = v.lon; }
   assert.ok(turned > 0.2, `turned ${turned}`);
   assert.ok(step < 1e-4, "it comes to rest");
+  assert.ok(!v.spinning);
 
   v.grab(500, 400);
   for (let i = 1; i <= 12; i++) { v.dragTo(500 + i * 10, 400); v.step(DT); await tick(); }
