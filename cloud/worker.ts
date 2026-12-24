@@ -76,8 +76,9 @@ export class Radar extends DurableObject<Env> {
     if (req.method !== "POST") return say(405, "send the key with POST");
     const network = service.scheduler.keyless;
     if (!network) return say(409, "A working key is already in place.");
-    const key = (await req.text()).trim();
-    if (!/^sk-lol-[\w-]{8,200}$/.test(key)) return say(400, "That does not look like an adsb.lol key. It starts with sk-lol-.");
+    // The format is not documented, so take whatever was pasted, even with words around it; adsb.lol is the judge.
+    const text = (await req.text()).slice(0, 4000).trim(), key = /sk-lol-[^\s"'<>]+/.exec(text)?.[0] ?? text;
+    if (!/^[!-~]{8,1000}$/.test(key)) return say(400, "That does not look like an adsb.lol key. It starts with sk-lol-.");
     if (Date.now() - this.keyTriedAt < 3000) return say(429, "One moment, then try again.");
     this.keyTriedAt = Date.now();
     try {
